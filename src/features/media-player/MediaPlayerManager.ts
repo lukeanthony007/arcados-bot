@@ -34,6 +34,8 @@ export class MediaPlayerManager {
   private youtubeService: YouTubeService;
   private client?: Client;
   private embedUpdateIntervals: Map<Snowflake, NodeJS.Timeout> = new Map();
+  private searchControllers: Map<Snowflake, Set<AbortController>> = new Map();
+  private requestGenerations: Map<Snowflake, number> = new Map();
 
   private constructor() {
     this.connectionManager = VoiceConnectionManager.getInstance();
@@ -65,49 +67,70 @@ export class MediaPlayerManager {
   /**
    * Play a track or search query
    */
+  private isRequestCurrent(
+    guildId: Snowflake,
+    generation: number,
+    controller: AbortController
+  ): boolean {
+    return !controller.signal.aborted &&
+      (this.requestGenerations.get(guildId) ?? 0) === generation;
+  }
+
+  private cancelPendingSearches(guildId: Snowflake): void {
+    this.requestGenerations.set(
+      guildId,
+      (this.requestGenerations.get(guildId) ?? 0) + 1
+    );
+    const controllers = this.searchControllers.get(guildId);
+    if (!controllers) return;
+    for (const controller of controllers) controller.abort();
+    this.searchControllers.delete(guildId);
+  }
+
   async play(
     guildId: Snowflake,
     query: string,
     user: User,
     channel: TextChannel,
     voiceChannel?: VoiceChannel
-  ): Promise<MediaTrack | null> {
+  ): Promise<MediaTrack | null | undefined> {
+    const generation = this.requestGenerations.get(guildId) ?? 0;
+    const controller = new AbortController();
+    const controllers = this.searchControllers.get(guildId) ?? new Set<AbortController>();
+    controllers.add(controller);
+    this.searchControllers.set(guildId, controllers);
+
     try {
-      // Ensure player exists for this guild
       this.ensurePlayer(guildId);
+      const track = await this.youtubeService.search(query, { signal: controller.signal });
+      if (!this.isRequestCurrent(guildId, generation, controller)) return undefined;
+      if (!track) return null;
 
-      // Search YouTube
-      const track = await this.youtubeService.search(query);
-      if (!track) {
-        return null;
-      }
-
-      // Set queued by
       track.queuedBy = user;
-
-      // Get or create queue
       const queue = this.getQueue(guildId);
       const wasEmpty = queue.isEmpty();
-
-      // Add to queue
       queue.add(track);
 
-      // Join voice channel if needed
       if (voiceChannel) {
         let session = this.connectionManager.getSession(guildId);
         if (!session) {
           await this.connectionManager.joinChannel(voiceChannel);
+          if (!this.isRequestCurrent(guildId, generation, controller)) {
+            queue.remove(track.id);
+            return undefined;
+          }
           session = this.connectionManager.getSession(guildId);
         }
 
-        // Ensure player is subscribed to connection
         this.ensurePlayer(guildId);
-
-        // Wait for connection to be ready (max 10 seconds)
         if (session?.connection) {
           try {
             await entersState(session.connection, VoiceConnectionStatus.Ready, 10_000);
           } catch (error) {
+            if (!this.isRequestCurrent(guildId, generation, controller)) {
+              queue.remove(track.id);
+              return undefined;
+            }
             console.error(
               "[MediaPlayerManager] Connection failed to become ready:",
               error,
@@ -117,18 +140,36 @@ export class MediaPlayerManager {
         }
       }
 
-      // Start playback if queue was empty
+      if (!this.isRequestCurrent(guildId, generation, controller)) {
+        queue.remove(track.id);
+        return undefined;
+      }
+
       if (wasEmpty) {
-        await this.startPlayback(guildId, channel);
+        await this.startPlayback(guildId, channel, () =>
+          this.isRequestCurrent(guildId, generation, controller)
+        );
       } else {
-        // Update embed to show new track in queue
-        await this.updateEmbed(guildId, channel);
+        await this.updateEmbed(guildId, channel, () =>
+          this.isRequestCurrent(guildId, generation, controller)
+        );
       }
 
       return track;
     } catch (error) {
-      console.error("[MediaPlayerManager] Play error:", error);
-      return null;
+      if (this.isRequestCurrent(guildId, generation, controller)) {
+        console.error("[MediaPlayerManager] Play error:", error);
+        return null;
+      }
+      return undefined;
+    } finally {
+      controllers.delete(controller);
+      if (
+        controllers.size === 0 &&
+        this.searchControllers.get(guildId) === controllers
+      ) {
+        this.searchControllers.delete(guildId);
+      }
     }
   }
 
@@ -137,7 +178,8 @@ export class MediaPlayerManager {
    */
   private async startPlayback(
     guildId: Snowflake,
-    channel: TextChannel
+    channel: TextChannel,
+    isRequestCurrent?: () => boolean
   ): Promise<void> {
     const queue = this.getQueue(guildId);
     const player = this.getPlayer(guildId);
@@ -179,10 +221,18 @@ export class MediaPlayerManager {
       console.log("[MediaPlayerManager] Audio player subscription:", error);
     }
 
+    // Register before playback/embed awaits so a skip during initial setup keeps
+    // the replacement track-end callback installed.
+    player.setOnTrackEnd(() => {
+      this.onTrackEnd(guildId);
+    });
+
     // Play track
     try {
       await player.play(track);
+      if (isRequestCurrent && !isRequestCurrent()) return;
     } catch (error) {
+      if (isRequestCurrent && !isRequestCurrent()) return;
       console.error("[MediaPlayerManager] Failed to play track:", error);
 
       // Provide specific error message based on error type
@@ -225,6 +275,10 @@ export class MediaPlayerManager {
       state,
       queue.getLength()
     );
+    if (isRequestCurrent && !isRequestCurrent()) {
+      if (message) await this.embedController.deleteEmbed(channel, message.id);
+      return;
+    }
 
     if (message) {
       state.embedMessageId = message.id;
@@ -233,10 +287,6 @@ export class MediaPlayerManager {
     // Start embed update interval
     this.startEmbedUpdates(guildId);
 
-    // Set track end callback
-    player.setOnTrackEnd(() => {
-      this.onTrackEnd(guildId);
-    });
   }
 
   /**
@@ -336,6 +386,7 @@ export class MediaPlayerManager {
    * Stop playback
    */
   async stop(guildId: Snowflake): Promise<void> {
+    this.cancelPendingSearches(guildId);
     const player = this.getPlayer(guildId);
     const queue = this.getQueue(guildId);
     const state = this.getState(guildId);
@@ -344,35 +395,30 @@ export class MediaPlayerManager {
     queue.clear();
     state.currentTrack = null;
     state.state = PlaybackState.STOPPED;
-
     this.stopEmbedUpdates(guildId);
 
-    // Delete embed if it exists
-    if (state.embedChannelId && state.embedMessageId && this.client) {
-      try {
-        const channel = await this.client.channels.fetch(state.embedChannelId);
-        if (channel && channel.isTextBased()) {
-          await this.embedController.deleteEmbed(
-            channel as TextChannel,
-            state.embedMessageId
-          );
-        }
-      } catch (error) {
-        console.error("[MediaPlayerManager] Failed to delete embed:", error);
-      }
-    }
-
-    // Clear embed references
+    const messageId = state.embedMessageId;
+    const channelId = state.embedChannelId;
     state.embedMessageId = null;
     state.embedChannelId = null;
+    if (!channelId || !messageId || !this.client) return;
+
+    try {
+      const channel = await this.client.channels.fetch(channelId);
+      if (channel && channel.isTextBased()) {
+        await this.embedController.deleteEmbed(channel as TextChannel, messageId);
+      }
+    } catch (error) {
+      console.error("[MediaPlayerManager] Failed to delete embed:", error);
+    }
   }
 
   /**
    * Skip to next track
    */
   async skip(guildId: Snowflake): Promise<void> {
+    this.cancelPendingSearches(guildId);
     const player = this.getPlayer(guildId);
-    const state = this.getState(guildId);
 
     player.stop();
     await this.onTrackEnd(guildId);
@@ -628,7 +674,8 @@ export class MediaPlayerManager {
    */
   private async updateEmbed(
     guildId: Snowflake,
-    channel: TextChannel
+    channel: TextChannel,
+    isRequestCurrent?: () => boolean
   ): Promise<void> {
     const state = this.getState(guildId);
     const queue = this.getQueue(guildId);
@@ -637,6 +684,7 @@ export class MediaPlayerManager {
     const player = this.getPlayer(guildId);
     state.position = player.getPosition();
 
+    if (isRequestCurrent && !isRequestCurrent()) return;
     await this.embedController.createOrUpdateEmbed(
       channel,
       state,
@@ -736,6 +784,7 @@ export class MediaPlayerManager {
    * Called when bot leaves voice channel or guild
    */
   cleanupGuild(guildId: Snowflake): void {
+    this.cancelPendingSearches(guildId);
     // Stop embed updates
     this.stopEmbedUpdates(guildId);
 
@@ -766,8 +815,13 @@ export class MediaPlayerManager {
   cleanupAll(): void {
     console.log("[MediaPlayerManager] Cleaning up all resources...");
 
-    // Cleanup all guilds
-    for (const guildId of this.players.keys()) {
+    const guildIds = new Set<Snowflake>([
+      ...this.players.keys(),
+      ...this.queues.keys(),
+      ...this.states.keys(),
+      ...this.searchControllers.keys(),
+    ]);
+    for (const guildId of guildIds) {
       this.cleanupGuild(guildId);
     }
 

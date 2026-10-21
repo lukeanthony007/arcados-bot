@@ -188,6 +188,10 @@ export const playMediaTool: DatabaseTool = {
 				voiceChannel
 			);
 
+			if (track === undefined) {
+				return { success: true, formatted: "Playback request cancelled." } as DatabaseToolResult;
+			}
+
 			if (!track) {
 				return {
 					success: false,
@@ -634,11 +638,13 @@ Do not include any explanations, descriptions, or additional text. Only return t
 					textChannel,
 					voiceChannel
 				);
+				if (track === undefined) break;
 				if (track) {
 					addedTracks.push(track.title);
 					totalDuration += track.duration || 0;
 
 					// Stop if adding this track exceeded the limit
+
 					if (totalDuration >= maxDurationSeconds) {
 						break;
 					}

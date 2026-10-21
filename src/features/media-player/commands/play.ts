@@ -91,6 +91,13 @@ const playCommand: Command = {
 				voiceChannel
 			);
 
+			if (track === undefined) {
+				await interaction.editReply({
+					content: "Playback request cancelled.",
+				});
+				return;
+			}
+
 			if (!track) {
 				await interaction.editReply({
 					content: `❌ Could not find any results for "${query}"`,

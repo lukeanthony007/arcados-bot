@@ -389,16 +389,16 @@ export class Bot {
         }
       }
 
-      // Stop and disconnect media player
+      // Cancel pending lookups and release media-player resources before disconnecting.
       const mediaPlayer = MediaPlayerManager.getInstance();
+      mediaPlayer.cleanupGuild(oldState.guild.id);
       try {
-        await mediaPlayer.stop(oldState.guild.id);
         // Also disconnect the connection if media player was using it
         if (connectionManager.isConnected(oldState.guild.id)) {
           await connectionManager.leaveChannel(oldState.guild.id);
         }
       } catch (error) {
-        console.error(`🔸 Error stopping media player:`, error);
+        console.error(`🔸 Error disconnecting media player:`, error);
       }
     }
   }
@@ -428,6 +428,9 @@ export class Bot {
     if (this.voiceAssistant) {
       await this.voiceAssistant.cleanup();
     }
+
+    // Cancel pending lookups and release all media-player resources.
+    MediaPlayerManager.getInstance().cleanupAll();
 
     // Destroy Discord client
     this.client.destroy();
