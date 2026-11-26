@@ -159,13 +159,15 @@ Entity pages about members hold inferences about people, so they must not land i
 
 ## 5. What Animus would need
 
-Each to be measured with a probe before the design leans on it.
+The full reflection, with code references, a shape for each need and the probes, is [Animus reflection](animus-reflection.md). In short:
 
-1. **Headless children that keep what they learn.** Print-mode sessions are not indexed; `remember` in print mode is unverified. One probe settles whether a desk can hold its own claims or must return everything through the lead.
-2. **Async or queued delegation.** `delegate` blocks; the supervisor covers this until Animus has it.
-3. **Cross-agency reads** for the Connections desk (`~/Source/.agents/memory/wiki/animus-three-primitives.md`, Primitive 2). Designed, not built; until then the Connections desk reads desk outputs as files.
-4. **A spend cap that fits a network.** 1 USD per Home per day is the default; the supervisor's cap is the one that binds.
-5. **Background passes without an attended TUI.** Dreaming and the understanding pass need `attended(ctx)`; desks run headless.
+1. **Unattended agencies that keep what they read** (N1). Print-mode sessions are written unattended and their reads are never indexed; the claims tools are not attendance-gated, so a desk can probably hold claims on file quotes (probe P1). Background passes need an attended TUI.
+2. **Evidence from a changing world** (N2): a case-file sheet observed over time is either a stable path whose receipts go stale or a dated path whose changes become disputes; Animus needs a series source.
+3. **Hypotheses, scored, with calibration per actor** (N3), and **time fences for backtests** (N4).
+4. **Entities at population scale, kept private** (N5) and **privacy separate from seals** (N9).
+5. **Async delegation, a host for many Homes and one spend ledger** (N6); the supervisor carries this until Animus has it.
+6. **Cross-agency reads** (N7) for the Connections desk; until then it reads desk outputs as files.
+7. **Settling source-backed disputes within a domain** (N8) and **a view of the network** (N10).
 
 ## 6. Slices
 
