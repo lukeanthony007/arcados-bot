@@ -23,6 +23,7 @@ The runtime is Bun (`bun.lock`). There is no build step; TypeScript runs directl
 
 ### Database & debugging
 - **Inspect a message:** `npm run check-message`
+- **Roles:** `npm run roles:open -- --closed "blacklist, alt" [--dry-run]` syncs roles, gives ownerless ones to `BOT_OWNER_ID`, and opens every permission-free role not listed for self-assignment
 - **Repair sync gaps:** `npm run repair-sync`
 - **API costs:** `npm run view-costs`
 - **Voice-state migration:** `npm run migrate:voice-state`
@@ -59,6 +60,12 @@ Transforms raw Discord interactions into structured relationship and conversatio
   - `serverDossier.ts` → `guilds.dossier` + `guilds.server_summary` (overview, culture, topics from summaries, structure from `getSocialStructure`, recent); stale after 20 new summaries or 7 days
 - **Semantic Analysis** (`semantic-analysis/EmbeddingService.ts`): local embeddings for message and summary search
 - **Enrichment Pipeline** (`enrichment-pipeline/`): one budgeted in-memory queue (`EnrichmentQueue`, retries failed jobs up to 3 times; `EnrichmentRateLimiter` $1/day at real Grok prices) drained every 5 minutes by `EnrichmentScheduler`, which first runs `EnrichmentPipelineOrchestrator.enqueueStaleDossiers` per guild. Jobs: conversation summaries + topic labels (`layers/ConversationEnrichmentPipeline.ts`, enqueued by the segmenter), member/pair/server dossiers. Nothing cascades
+
+#### Roles (`src/features/roles/`)
+`/role status|join|leave|create|edit|delete` and role cards with Join/Leave buttons (`role:join:<id>`, `role:leave:<id>`, routed in Bot.ts):
+- **RoleService**: syncs every role into `roles` on startup and on roleCreate/roleUpdate/roleDelete, so changes made in server settings show up; Discord facts (name, color, hoist, position, permissions) are mirrored, while `owner_id`, `summary` and `open` are the bot's own. A role created in server settings belongs to its audit-log creator; ownerless roles go to `BOT_OWNER_ID`. Attached to the client as `client.roleService`
+- **rolePolicy.ts**: the owner, mods (Manage Roles above the role) and the server owner can edit or delete a role; roles carrying moderation permissions are mod-only. Members join or leave a role themselves only when it is `open` and is not managed, above the bot, or carrying moderation permissions
+- **roleCard.ts**: the status card (summary, owner, members read live from Discord)
 
 #### Member Personas (`src/features/user-personas/`)
 `/persona init|change|clear` lets the bot speak as a server member (see Common Tasks).
@@ -121,7 +128,7 @@ AI infrastructure built on the omp SDK:
 - reactionAdd/reactionRemove → `message_reactions` rows (closeness counts them)
 - guildMemberAdd/Update → updates member profiles
 - channelCreate/Update/Delete → updates channel records
-- roleCreate/Update/Delete → updates role records
+- roleCreate/Update/Delete → `RoleService` updates role records
 
 **Conversation Lifecycle**:
 1. `ConversationSegmenter` runs every 2 minutes: for each channel with new messages (or an open conversation) it re-segments the recent tail with `segmentChannelTail` and upserts `conversation_segments`

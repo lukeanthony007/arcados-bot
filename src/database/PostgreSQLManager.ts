@@ -119,6 +119,9 @@ export interface RoleData {
   permissions: string;
   mentionable: boolean;
   hoist: boolean;
+  managed: boolean;
+  /** Kept when the row already has an owner; null leaves ownership to the caller */
+  owner_id: string | null;
   active: boolean;
 }
 
@@ -567,6 +570,15 @@ export class PostgreSQLManager {
 				ADD COLUMN IF NOT EXISTS current_owner_id VARCHAR(20)
 			`);
 
+      // Role ownership (features/roles): owner, summary, and whether members may self-assign
+      await client.query(`
+				ALTER TABLE roles
+				ADD COLUMN IF NOT EXISTS managed BOOLEAN DEFAULT false,
+				ADD COLUMN IF NOT EXISTS owner_id VARCHAR(20),
+				ADD COLUMN IF NOT EXISTS summary TEXT,
+				ADD COLUMN IF NOT EXISTS open BOOLEAN DEFAULT false
+			`);
+
       // Server dossier (understanding/serverDossier.ts): sections + rendered text used by chat
       await client.query(`
         ALTER TABLE guilds
@@ -925,8 +937,8 @@ export class PostgreSQLManager {
     const client = await this.pool!.connect();
     try {
       const query = `
-				INSERT INTO roles (id, guild_id, name, color, position, permissions, mentionable, hoist, active, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+				INSERT INTO roles (id, guild_id, name, color, position, permissions, mentionable, hoist, managed, owner_id, active, updated_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
 				ON CONFLICT (id) DO UPDATE SET
 					name = EXCLUDED.name,
 					color = EXCLUDED.color,
@@ -934,6 +946,8 @@ export class PostgreSQLManager {
 					permissions = EXCLUDED.permissions,
 					mentionable = EXCLUDED.mentionable,
 					hoist = EXCLUDED.hoist,
+					managed = EXCLUDED.managed,
+					owner_id = COALESCE(roles.owner_id, EXCLUDED.owner_id),
 					active = EXCLUDED.active,
 					updated_at = NOW()
 				RETURNING *
@@ -948,6 +962,8 @@ export class PostgreSQLManager {
         roleData.permissions,
         roleData.mentionable,
         roleData.hoist,
+        roleData.managed,
+        roleData.owner_id,
         roleData.active,
       ];
 

@@ -22,6 +22,7 @@ import { SyncCoordinator } from "./features/discord-sync/SyncCoordinator";
 import { StateSyncService } from "./features/discord-sync/StateSyncService";
 import { DeletedMessageLogger } from "./utils/DeletedMessageLogger";
 import { UserPersonaService } from "./features/user-personas/UserPersonaService";
+import { RoleService } from "./features/roles/RoleService";
 
 export class Bot {
   public client: Client;
@@ -36,6 +37,7 @@ export class Bot {
   public voiceStateCoordinator?: VoiceStateCoordinator; // Public for slash commands
   private syncCoordinator?: SyncCoordinator;
   private stateSyncService?: StateSyncService;
+  private roleService?: RoleService;
 
   // Track if event handlers are already set up
   private eventHandlersSetup = false;
@@ -117,6 +119,20 @@ export class Bot {
       // Handle button interactions for media player
       if (interaction.isButton() && interaction.customId.startsWith("media_")) {
         await this.handleMediaButton(interaction);
+        return;
+      }
+
+      if (interaction.isButton() && interaction.customId.startsWith("role:")) {
+        try {
+          await this.roleService?.handleButton(interaction);
+        } catch (error) {
+          console.error("🔸 Error handling role button:", error);
+          const reply = { content: "That didn't work; try again.", ephemeral: true };
+          await (interaction.replied || interaction.deferred
+            ? interaction.followUp(reply)
+            : interaction.reply(reply)
+          ).catch(() => {});
+        }
         return;
       }
 
@@ -236,6 +252,12 @@ export class Bot {
     // Handles real-time Discord state synchronization
     this.stateSyncService = new StateSyncService(this.client, this.db, false);
     await this.stateSyncService.start();
+
+    // Roles: ownership, summaries, self-assignment, kept in step with server settings
+    // (after state sync, which writes the guild rows roles reference)
+    this.roleService = new RoleService(this.client, this.db, config.botOwnerId);
+    Object.assign(this.client, { roleService: this.roleService });
+    await this.roleService.start();
   }
 
   /**
