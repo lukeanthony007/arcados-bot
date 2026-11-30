@@ -1,0 +1,10 @@
+version: 1
+summary: "ariya-bot, a Discord bot in use, and the research on community dynamics and network analysis done from the servers it sits in."
+not_for: "Other bots or services, or Animus's design in general."
+examples:
+  - "Map who talks to whom in the server."
+  - "The community analysis should focus on network structure."
+  - "ariya-bot's service restarted."
+boundary:
+  disclosure:
+    up: claims
