@@ -104,8 +104,8 @@ AI infrastructure built on the omp SDK:
 #### Message Handling (`src/handlers/chat/MessageHandler.ts`)
 **Bot mentions** (`handleBotMention`):
 1. Detects @bot mentions that are not replies
-2. Handles voice join/leave phrases and strips yin/yang keywords; the prompt names the speaker (`Name (<@id>): message`) so the model knows who it is talking to
-3. Generates the response via `generateChatResponse` (with the active member persona, if any)
+2. Handles voice join/leave phrases and strips yin/yang keywords. The prompt includes the recent channel thread (who said what, and who they were answering) and names the speaker (`Name (<@id>): message`). A bare ping is not turned into a greeting.
+3. Generates the response via `generateChatResponse`. The chat method prompt is the conduct contract: answer the marked line, no lookup narration, no stats, no diagnosis, no moderation. When no member persona is set, `buildTurnUnderstanding` puts the dossiers, attention, and exchange notes for the people in the turn into the prompt, and a question about a person is answered from that dynamic rather than a closeness label. `cleanChatReply` strips tool-call leaks and a leading lookup sentence before anything is sent.
 4. Sends response in Discord-safe chunks with sanitized @everyone mentions
 5. Starts a new chat session
 

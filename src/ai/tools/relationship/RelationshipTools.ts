@@ -10,11 +10,7 @@ import {
 	getConnections,
 	getPairFacts,
 } from "../../../features/social-intelligence/facts/closeness";
-import {
-	formatTally,
-	getPairExchangeNotes,
-	getPairToneTallies,
-} from "../../../features/social-intelligence/facts/exchanges";
+import { getPairExchangeNotes } from "../../../features/social-intelligence/facts/exchanges";
 import { SLUR_PATTERN } from "../../../features/user-personas/personaPrompt";
 import {
 	type DatabaseTool,
@@ -25,12 +21,6 @@ import {
 } from "../registry/DatabaseTools";
 
 const RECENT_NOTES = 5;
-const MEANING =
-	"share = fraction of the person's own interactions that go to this connection; reciprocity = how balanced it is (1 = both sides engage equally, 0 = one-sided).";
-
-function pct(value: number): string {
-	return `${(value * 100).toFixed(0)}%`;
-}
 
 function failure(label: string, error: unknown): DatabaseToolResult {
 	console.error(`🔸 Error in ${label}:`, error);
@@ -73,7 +63,7 @@ async function resolvePair(
  */
 export const getUserConnectionsTool: DatabaseTool = {
 	name: "getUserConnections",
-	description: `Get who a user interacts with most, strongest first. Closeness is computed from real replies, direct mentions and shared conversations (recent activity counts more). Each connection reports a plain label (very close / close / regular / occasional), the share of the user's interactions it represents, reciprocity, raw counts and last interaction. ${MEANING}`,
+	description: `Get who a user interacts with most, strongest first. Each line is a plain label (very close / close / regular / occasional), whether it is one-sided, and when they last talked. Answer with that label. Never quote shares, percentages, or counts.`,
 	parameters: {
 		type: "object",
 		properties: {
@@ -134,7 +124,7 @@ export const getUserConnectionsTool: DatabaseTool = {
  */
 export const getRelationshipTool: DatabaseTool = {
 	name: "getRelationship",
-	description: `Get the facts about how two specific users interact: closeness label, replies and mentions in each direction, shared conversations, reciprocity and last interaction, plus how they attend to each other inside conversations (who turns to whom, whether bids are answered, whether it is warm or cold). Says so plainly if they have never interacted. ${MEANING}`,
+	description: `Get how two specific users actually are: a closeness label, whether it is one-sided, when they last talked, recent notes on how they treat each other, and who turns toward whom inside conversations. Says so plainly if they have never interacted. Answer in those words. Never quote shares, percentages, or counts.`,
 	parameters: {
 		type: "object",
 		properties: {
@@ -177,8 +167,7 @@ export const getRelationshipTool: DatabaseTool = {
 			const subject = await memberName(context, pair.a);
 			const { a_to_b: out, b_to_a: back } = facts;
 
-			const [tallies, notes, edge] = await Promise.all([
-				getPairToneTallies(context.db, context.guildId, pair.a, pair.b),
+			const [notes, edge] = await Promise.all([
 				getPairExchangeNotes(
 					context.db,
 					context.guildId,
@@ -189,15 +178,16 @@ export const getRelationshipTool: DatabaseTool = {
 				getAttentionEdge(context.db, context.guildId, pair.a, pair.b),
 			]);
 			const lines = [
-				`${subject} and ${a}: ${describeStrength(facts)} (${pct(facts.share)} of ${subject}'s interactions, ${pct(facts.reciprocity)} reciprocal)`,
-				`${subject} → ${a}: ${out.replies} replies, ${out.mentions} mentions, ${out.inferred_attention} inferred attention in conversations`,
-				`${a} → ${subject}: ${back.replies} replies, ${back.mentions} mentions, ${back.inferred_attention} inferred attention in conversations`,
-				`Shared conversations: ${facts.shared_conversations}`,
-				`Last interaction: ${new Date(facts.last_interaction).toLocaleDateString()}`,
-				"How they treat each other (from conversation notes):",
-				`${subject} → ${a}: ${formatTally(tallies.a_to_b)}`,
-				`${a} → ${subject}: ${formatTally(tallies.b_to_a)}`,
+				`${subject} and ${a}: ${describeStrength(facts)}`,
+				`Last talked: ${new Date(facts.last_interaction).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/New_York" })}`,
 			];
+			const outTotal = out.replies + out.mentions;
+			const backTotal = back.replies + back.mentions;
+			if (outTotal > backTotal * 2 && outTotal > 0) {
+				lines.push(`${subject} reaches out to ${a} much more than the reverse.`);
+			} else if (backTotal > outTotal * 2 && backTotal > 0) {
+				lines.push(`${a} reaches out to ${subject} much more than the reverse.`);
+			}
 			if (notes.length) {
 				lines.push(`Most recent ${notes.length} notes:`);
 				for (const x of notes) {
@@ -211,17 +201,6 @@ export const getRelationshipTool: DatabaseTool = {
 						`- ${new Date(x.start_time).toLocaleDateString()} ${from} → ${to} [${x.tone}] ${note}`,
 					);
 				}
-			}
-			const outTotal = out.replies + out.mentions;
-			const backTotal = back.replies + back.mentions;
-			if (outTotal > backTotal * 2 && outTotal > 0) {
-				lines.push(
-					`${subject} reaches out to ${a} much more than the reverse.`,
-				);
-			} else if (backTotal > outTotal * 2 && backTotal > 0) {
-				lines.push(
-					`${a} reaches out to ${subject} much more than the reverse.`,
-				);
 			}
 
 			const edgeLines = edge ? describeEdge(edge) : [];
@@ -249,7 +228,7 @@ export const getRelationshipTool: DatabaseTool = {
  */
 export const getMutualConnectionsTool: DatabaseTool = {
 	name: "getMutualConnections",
-	description: `Find the people two users both interact with (within each one's 25 strongest connections), ordered by combined closeness. ${MEANING}`,
+	description: `Find the people two users both interact with (within each one's 25 strongest connections), ordered by combined closeness. Each line is a closeness label, not a percentage.`,
 	parameters: {
 		type: "object",
 		properties: {
@@ -309,7 +288,7 @@ export const getMutualConnectionsTool: DatabaseTool = {
 			const formatted = mutual
 				.map(
 					(m) =>
-						`${m.name}: ${describeStrength(m.with_user1)} with user 1 (${pct(m.with_user1.share)} of their interactions), ${describeStrength(m.with_user2)} with user 2 (${pct(m.with_user2.share)})`,
+						`${m.name}: ${describeStrength(m.with_user1)} with the first, ${describeStrength(m.with_user2)} with the second`,
 				)
 				.join("\n");
 			return {

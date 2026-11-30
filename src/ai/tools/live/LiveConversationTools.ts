@@ -91,7 +91,7 @@ async function getActiveSegments(
 export const getLiveConversationContext: DatabaseTool = {
 	name: "getLiveConversationContext",
 	description:
-		"Get the current active conversation happening in a channel right now, including participants and recent messages. Use this when the bot is mentioned in an ongoing conversation to understand the conversation context.",
+		"Get the active conversation in a channel other than the one you are already answering in. The current channel's recent messages are already in the chat prompt; do not call this to re-read them.",
 	parameters: {
 		type: "object",
 		properties: {

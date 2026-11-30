@@ -9,6 +9,7 @@ import type { Client, Message } from "discord.js";
 import { ChannelType } from "discord.js";
 import type { PostgreSQLManager, UserPersonaData } from "../../database/PostgreSQLManager";
 import { generateChatResponse } from "./chatResponse";
+import { formatChannelThread, type ThreadLine } from "./channelThread";
 import type { ChatMessage } from "../../ai/runtime/OmpRuntime";
 import {
   getSessionByRepliedMessageId,
@@ -180,11 +181,6 @@ export class MessageHandler {
       .replace(new RegExp(`<@!?${botUserId}>`, "g"), "")
       .trim();
 
-    // If empty after removing mention, use a default prompt
-    if (!userContent) {
-      userContent = "Hello!";
-    }
-
     // Check for voice commands first (before AI processing)
     const voiceCommandHandled = await this.handleVoiceCommand(message, userContent);
     if (voiceCommandHandled) {
@@ -196,11 +192,11 @@ export class MessageHandler {
     userContent = stripModeKeywords(userContent);
 
     // For AI, keep the raw content (with <@id> intact) so tools can extract IDs reliably
-    const rawForAI = userContent;
+    const rawForAI = this.turnText(message, userContent);
 
     // Optionally resolve mentions for display/session context only
-    let resolvedContent = userContent;
-    if (this.db.isConnected()) {
+    let resolvedContent = userContent || "(no text)";
+    if (this.db.isConnected() && userContent) {
       try {
         resolvedContent = await resolveMentionsInText(
           userContent,
@@ -222,13 +218,19 @@ export class MessageHandler {
       content: rawForAI,
       communicationMode: detectedMode,
       persona: await this.getActivePersona(message.guildId!),
+      thread: await this.channelThread(message),
+      replyToAuthorId: await this.replyAuthorId(message),
     });
 
     if (!contentResponse?.success || !contentResponse.content) {
-      console.error(
-        "🔸 Failed to generate response for bot mention:",
-        contentResponse?.error
-      );
+      if (contentResponse?.success) {
+        console.log("[MessageHandler] Reply empty after cleaning; not sending");
+      } else {
+        console.error(
+          "🔸 Failed to generate response for bot mention:",
+          contentResponse?.error
+        );
+      }
       return;
     }
 
@@ -390,9 +392,14 @@ export class MessageHandler {
       communicationMode: detectedMode,
       persona: await this.getActivePersona(message.guildId!),
       history: historyFormatted,
+      thread: await this.channelThread(message),
+      replyToAuthorId: await this.replyAuthorId(message),
     });
 
     if (!contentResponse?.success || !contentResponse.content) {
+      if (contentResponse?.success) {
+        console.log("[MessageHandler] Reply empty after cleaning; not sending");
+      }
       return;
     }
 
@@ -528,6 +535,80 @@ export class MessageHandler {
   private sanitizeEveryone(input: string | undefined | null): string {
     if (!input) return "";
     return input.replace(/@everyone/gi, "@\u200Beveryone");
+  }
+
+  /** Author of the message this one replies to, if any. Cache-first. */
+  private async replyAuthorId(message: Message): Promise<string | undefined> {
+    const id = message.reference?.messageId;
+    if (!id || !("messages" in message.channel)) return undefined;
+    const cached = message.channel.messages.cache.get(id);
+    if (cached) return cached.author.id;
+    const fetched = await message.channel.messages.fetch(id).catch(() => null);
+    return fetched?.author.id;
+  }
+
+  /** Text of the turn, plus attachments. Empty stays empty so a bare ping is not a greeting. */
+  private turnText(message: Message, stripped: string): string {
+    const attachments = [...message.attachments.values()].map((attachment) => {
+      const kind = attachment.contentType?.startsWith("image/")
+        ? "image"
+        : attachment.contentType?.startsWith("video/")
+          ? "video"
+          : "file";
+      return `${kind} ${attachment.name ?? "attachment"}`;
+    });
+    const parts = [
+      stripped,
+      attachments.length ? `[attached: ${attachments.join(", ")}]` : "",
+    ].filter(Boolean);
+    return parts.join("\n") || "(no text)";
+  }
+
+  /**
+   * Last few messages in the channel, including the one being answered and its reply
+   * target when that target has already scrolled out of the window.
+   */
+  private async channelThread(message: Message): Promise<string | undefined> {
+    const channel = message.channel;
+    if (!("messages" in channel)) return undefined;
+    try {
+      const recent = await channel.messages.fetch({ limit: 18 });
+      const byId = new Map(recent.map((item) => [item.id, item]));
+      byId.set(message.id, message);
+      const refId = message.reference?.messageId;
+      if (refId && !byId.has(refId)) {
+        const ref = await channel.messages.fetch(refId).catch(() => null);
+        if (ref) byId.set(ref.id, ref);
+      }
+      const botId = this.client.user?.id;
+      const lines = [...byId.values()].map((item) => this.toThreadLine(item, botId));
+      return formatChannelThread(lines, message.id);
+    } catch (err) {
+      console.error("🔸 Failed to load channel thread:", err);
+      return undefined;
+    }
+  }
+
+  private toThreadLine(message: Message, botId: string | undefined): ThreadLine {
+    let content = message.content ?? "";
+    if (botId && message.author.id === botId && /<\|tool_call|"toolName"/.test(content)) {
+      content = "(unsent tool dump)";
+    }
+    const attachments = [...message.attachments.values()].map(
+      (attachment) => attachment.name ?? "attachment"
+    );
+    return {
+      id: message.id,
+      at: message.createdAt,
+      authorId: message.author.id,
+      authorName:
+        message.member?.displayName ??
+        message.author.displayName ??
+        message.author.username,
+      content,
+      replyToId: message.reference?.messageId ?? null,
+      attachments: attachments.length ? attachments : undefined,
+    };
   }
 
   /**

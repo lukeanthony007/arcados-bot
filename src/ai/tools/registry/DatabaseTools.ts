@@ -83,12 +83,17 @@ export function formatUserInfo(
 }
 
 /**
- * Format one connection for AI consumption. `share` is the fraction of the subject's
- * interactions that go to this person; reciprocity 1 = balanced, 0 = one-sided.
+ * Format one connection for AI consumption. The label is the answer; counts and
+ * percentages stay out of the text the model sees, or it reads them back.
  */
 export function formatConnection(conn: Connection): string {
-  const lastSeen = new Date(conn.last_interaction).toLocaleDateString();
-  return `${conn.name}: ${describeStrength(conn)} (${(conn.share * 100).toFixed(0)}% of their interactions, ${(conn.reciprocity * 100).toFixed(0)}% reciprocal; ${conn.replies} replies, ${conn.mentions} mentions, ${conn.inferred_attention} inferred attention in conversations, ${conn.shared_conversations} shared conversations; last ${lastSeen})`;
+  const lastSeen = conn.last_interaction.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "America/New_York",
+  });
+  return `${conn.name}: ${describeStrength(conn)}; last talked ${lastSeen}`;
 }
 
 /**

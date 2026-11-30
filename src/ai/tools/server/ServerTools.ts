@@ -372,7 +372,7 @@ export const getTrendingTopicsTool: DatabaseTool = {
 export const getServerNetworkTool: DatabaseTool = {
   name: "getServerNetwork",
   description:
-    "Get the shape of the server's social network from real interactions over its whole history (replies, mentions, shared conversations): the biggest hubs (members who receive the most conversational attention), the strongest pairs, friend-group communities (cliques of mutual attention), and how many members have no interactions. Pair strength is an all-time interaction score (a friendship doesn't end because people went quiet); reciprocity is 1 for balanced pairs and 0 for one-sided. For the full attention hierarchy, bids and periphery use getSocialStructure.",
+    "Get the shape of the server's social network from real interactions over its whole history: the biggest hubs, the strongest pairs (strongest first), and friend-group communities. Answer in that order, in words. Never quote strength scores, percentages, or counts.",
   parameters: {
     type: "object",
     properties: {},
@@ -393,14 +393,14 @@ export const getServerNetworkTool: DatabaseTool = {
       }));
 
       const parts = [
-        `Server network: ${graph.members} members, ${graph.connectedPairs} connected pairs, ${graph.isolated} members with no interactions.`,
-        `Top hubs (total interaction strength): ${hubs.map((h) => `${h.name} (${h.strength})`).join(", ") || "none"}`,
-        `Strongest pairs:`,
-        ...pairs.map(
-          (p) =>
-            `  - ${p.a} ↔ ${p.b}: strength ${p.strength}, ${(p.reciprocity * 100).toFixed(0)}% reciprocal`
-        ),
-        `Communities (clusters of strongly connected members):`,
+        `Server network: ${graph.members} members, ${graph.connectedPairs} connected pairs, ${graph.isolated} with no interactions.`,
+        `Hubs, most attention first: ${hubs.map((h) => h.name).join(", ") || "none"}`,
+        `Strongest pairs, strongest first:`,
+        ...pairs.map((p) => {
+          const balance = p.reciprocity < 0.34 ? "mostly one-sided" : "balanced";
+          return `  - ${p.a} ↔ ${p.b}: ${balance}`;
+        }),
+        `Communities:`,
         ...communities.map((c, i) => `  ${i + 1}. ${c.map((m) => m.name).join(", ")}`),
       ];
 
