@@ -6,45 +6,107 @@ import type { User } from "discord.js";
  * Execute yt-dlp command safely using spawn with array arguments
  * This prevents shell injection attacks
  */
-function execYtDlp(args: string[]): Promise<string> {
-	return new Promise((resolve, reject) => {
+function abortError(): Error {
+	const error = new Error("The operation was aborted");
+	error.name = "AbortError";
+	return error;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) {
+		throw abortError();
+	}
+}
+
+function waitForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) throw abortError();
+	// Promise.withResolvers is unavailable on the supported Node 18 runtime.
+	return new Promise<void>((resolve, reject) => {
+		if (!signal) {
+			setTimeout(resolve, delayMs);
+			return;
+		}
+
+		const timeout = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, delayMs);
+		const onAbort = () => {
+			clearTimeout(timeout);
+			signal.removeEventListener("abort", onAbort);
+			reject(abortError());
+		};
+		signal.addEventListener("abort", onAbort, { once: true });
+		if (signal.aborted) onAbort();
+	});
+}
+
+/**
+ * Execute yt-dlp command safely using spawn with array arguments
+ * This prevents shell injection attacks
+ */
+function execYtDlp(args: string[], signal?: AbortSignal): Promise<string> {
+	throwIfAborted(signal);
+	return new Promise<string>((resolve, reject) => {
 		const process = spawn("yt-dlp", args);
 		let stdout = "";
 		let stderr = "";
-
-		process.stdout.on("data", (data) => {
+		let settled = false;
+		const timeout = setTimeout(() => {
+			process.kill("SIGKILL");
+			finish(() => reject(new Error("yt-dlp command timed out after 30 seconds")));
+		}, 30000);
+		const onStdout = (data: Buffer) => {
 			stdout += data.toString();
-		});
-
-		process.stderr.on("data", (data) => {
+		};
+		const onStderr = (data: Buffer) => {
 			stderr += data.toString();
-		});
+		};
+		const cleanup = () => {
+			clearTimeout(timeout);
+			signal?.removeEventListener("abort", onAbort);
+			process.stdout.removeListener("data", onStdout);
+			process.stderr.removeListener("data", onStderr);
+		};
+		const finish = (action: () => void) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			action();
+		};
+		const onAbort = () => {
+			process.kill("SIGKILL");
+			finish(() => reject(abortError()));
+		};
+		const onError = (error: Error) => {
+			finish(() => reject(new Error(`Failed to spawn yt-dlp: ${error.message}`)));
+		};
 
-		process.on("error", (error) => {
-			reject(new Error(`Failed to spawn yt-dlp: ${error.message}`));
-		});
-
-		process.on("close", (code) => {
+		process.stdout.on("data", onStdout);
+		process.stderr.on("data", onStderr);
+		// Aborting can settle the lookup before a pending spawn error arrives.
+		// Keep its handler until close, which follows the child error/exit events.
+		process.on("error", onError);
+		process.once("close", (code) => {
+			process.removeListener("error", onError);
 			if (code === 0) {
-				resolve(stdout);
+				finish(() => resolve(stdout));
 			} else {
-				reject(
-					new Error(`yt-dlp exited with code ${code}: ${stderr || "Unknown error"}`),
+				finish(() =>
+					reject(
+						new Error(`yt-dlp exited with code ${code}: ${stderr || "Unknown error"}`),
+					),
 				);
 			}
 		});
 
-		// Add 30 second timeout
-		const timeout = setTimeout(() => {
-			process.kill("SIGKILL");
-			reject(new Error("yt-dlp command timed out after 30 seconds"));
-		}, 30000);
-
-		process.on("close", () => {
-			clearTimeout(timeout);
-		});
+		signal?.addEventListener("abort", onAbort, { once: true });
+		if (signal?.aborted) onAbort();
 	});
 }
+
+type LookupOptions = { signal?: AbortSignal };
+
 
 /**
  * Service for searching YouTube and extracting audio URLs
@@ -69,25 +131,29 @@ export class YouTubeService {
 	private async retry<T>(
 		operation: () => Promise<T>,
 		operationName: string,
+		signal?: AbortSignal,
 	): Promise<T> {
 		let lastError: Error | null = null;
 
 		for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
+			if (signal?.aborted) throw abortError();
 			try {
 				return await operation();
 			} catch (error) {
+				if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+					throw abortError();
+				}
 				lastError = error as Error;
 
 				if (attempt === this.maxRetries) {
-					break; // Don't wait after last attempt
+					break;
 				}
 
-				// Exponential backoff: 1s, 2s, 4s
 				const delayMs = this.retryDelayMs * Math.pow(2, attempt - 1);
 				console.warn(
 					`[YouTubeService] ${operationName} failed (attempt ${attempt}/${this.maxRetries}), retrying in ${delayMs}ms...`,
 				);
-				await new Promise((resolve) => setTimeout(resolve, delayMs));
+				await waitForRetry(delayMs, signal);
 			}
 		}
 
@@ -97,29 +163,21 @@ export class YouTubeService {
 	/**
 	 * Search YouTube for a query and return the first result
 	 */
-	async search(query: string): Promise<MediaTrack | null> {
+	async search(query: string, options: LookupOptions = {}): Promise<MediaTrack | null> {
+		const { signal } = options;
+		if (signal?.aborted) throw abortError();
 		try {
 			return await this.retry(async () => {
-				// Use yt-dlp to search and get video info
-				// Using array arguments to prevent shell injection
 				const searchQuery = `ytsearch1:${query}`;
-				const stdout = await execYtDlp([
-					searchQuery,
-					"--dump-json",
-					"--no-playlist",
-					"--default-search",
-					"ytsearch",
-				]);
-
+				const stdout = await execYtDlp(
+					[searchQuery, "--dump-json", "--no-playlist", "--default-search", "ytsearch"],
+					signal,
+				);
+				if (signal?.aborted) throw abortError();
 				const videoInfo = JSON.parse(stdout);
-
-				if (!videoInfo || !videoInfo.id) {
-					return null;
-				}
-
-				// Extract audio URL (without retry, since the whole operation will retry)
-				const audioUrl = await this.getAudioUrlInternal(videoInfo.id);
-
+				if (!videoInfo || !videoInfo.id) return null;
+				await this.getAudioUrlInternal(videoInfo.id, signal);
+				if (signal?.aborted) throw abortError();
 				return {
 					id: videoInfo.id,
 					title: videoInfo.title || "Unknown Title",
@@ -130,11 +188,14 @@ export class YouTubeService {
 					duration: videoInfo.duration || 0,
 					durationFormatted: this.formatDuration(videoInfo.duration || 0),
 					channel: videoInfo.channel || videoInfo.uploader || "Unknown Channel",
-					queuedBy: null as any, // Will be set by caller
+					queuedBy: null as unknown as User,
 					queuedAt: new Date(),
 				};
-			}, `Search for "${query}"`);
+			}, `Search for "${query}"`, signal);
 		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+				throw abortError();
+			}
 			console.error("[YouTubeService] Search error after retries:", error);
 			return null;
 		}
@@ -144,13 +205,19 @@ export class YouTubeService {
 	 * Get audio stream URL for a YouTube video ID (with retry)
 	 * Returns a URL that can be used with createAudioResource
 	 */
-	async getAudioUrl(videoId: string): Promise<string> {
+	async getAudioUrl(videoId: string, options: LookupOptions = {}): Promise<string> {
+		const { signal } = options;
+		if (signal?.aborted) throw abortError();
 		try {
 			return await this.retry(
-				async () => this.getAudioUrlInternal(videoId),
+				() => this.getAudioUrlInternal(videoId, signal),
 				`Get audio URL for ${videoId}`,
+				signal,
 			);
 		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+				throw abortError();
+			}
 			console.error("[YouTubeService] Get audio URL error after retries:", error);
 			throw new Error(`Failed to get audio URL for video ${videoId}`);
 		}
@@ -159,40 +226,45 @@ export class YouTubeService {
 	/**
 	 * Internal method to get audio URL (without retry)
 	 */
-	private async getAudioUrlInternal(videoId: string): Promise<string> {
-		// Use yt-dlp to get the best audio URL
-		// Prefer opus format for Discord compatibility
+	private async getAudioUrlInternal(videoId: string, signal?: AbortSignal): Promise<string> {
 		const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
-		const stdout = await execYtDlp([
-			"-f",
-			"bestaudio[ext=webm][acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
-			"-g",
-			videoUrl,
-		]);
+		const stdout = await execYtDlp(
+			[
+				"-f",
+				"bestaudio[ext=webm][acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+				"-g",
+				videoUrl,
+			],
+			signal,
+		);
 		return stdout.trim();
 	}
 
 	/**
 	 * Get video info from URL or ID
 	 */
-	async getVideoInfo(urlOrId: string): Promise<MediaTrack | null> {
+	async getVideoInfo(
+		urlOrId: string,
+		options: LookupOptions = {},
+	): Promise<MediaTrack | null> {
+		const { signal } = options;
+		if (signal?.aborted) throw abortError();
 		try {
-			// Normalize URL
 			let videoUrl = urlOrId;
 			if (!urlOrId.includes("youtube.com") && !urlOrId.includes("youtu.be")) {
 				videoUrl = `https://www.youtube.com/watch?v=${urlOrId}`;
 			}
 
-			const stdout = await execYtDlp([videoUrl, "--dump-json", "--no-playlist"]);
-
+			const stdout = await execYtDlp(
+				[videoUrl, "--dump-json", "--no-playlist"],
+				signal,
+			);
+			if (signal?.aborted) throw abortError();
 			const videoInfo = JSON.parse(stdout);
+			if (!videoInfo || !videoInfo.id) return null;
 
-			if (!videoInfo || !videoInfo.id) {
-				return null;
-			}
-
-			const audioUrl = await this.getAudioUrl(videoInfo.id);
-
+			await this.getAudioUrl(videoInfo.id, options);
+			if (signal?.aborted) throw abortError();
 			return {
 				id: videoInfo.id,
 				title: videoInfo.title || "Unknown Title",
@@ -203,10 +275,13 @@ export class YouTubeService {
 				duration: videoInfo.duration || 0,
 				durationFormatted: this.formatDuration(videoInfo.duration || 0),
 				channel: videoInfo.channel || videoInfo.uploader || "Unknown Channel",
-				queuedBy: null as any,
+				queuedBy: null as unknown as User,
 				queuedAt: new Date(),
 			};
 		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+				throw abortError();
+			}
 			console.error("[YouTubeService] Get video info error:", error);
 			return null;
 		}
