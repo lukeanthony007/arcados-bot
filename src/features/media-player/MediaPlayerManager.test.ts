@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { YouTubeService } from "./services/YouTubeService.js";
+import type { MediaTrack } from "./types.js";
 
 const sessions = new Map<string, any>();
 const joined: string[] = [];
@@ -67,7 +68,7 @@ const manager = MediaPlayerManager.getInstance();
 const guildChannel = (guildId: string) => ({ id: `text-${guildId}`, guildId, send: mock() });
 const voiceChannel = (guildId: string) => ({ guildId });
 const user = { id: "user" } as any;
-const makeTrack = (id: string) => ({ id, title: id, url: `https://example.invalid/${id}`, duration: 10, thumbnail: "", requestedBy: "user", queuedBy: user });
+const makeTrack = (id: string): MediaTrack => ({ id, title: id, url: `https://example.invalid/${id}`, duration: 10, durationFormatted: "0:10", thumbnail: "", channel: "", queuedBy: user, queuedAt: new Date(0) });
 
 function reset() {
   const internals = manager as any;
@@ -104,8 +105,8 @@ describe("MediaPlayerManager request cancellation", () => {
     expect(controllers.size).toBe(2);
     await manager.stop("g1");
     expect(searches.every((search) => search.signal?.aborted)).toBe(true);
-    searches[0].resolve(makeTrack("late-1"));
-    searches[1].resolve(makeTrack("late-2"));
+    searches[0]!.resolve(makeTrack("late-1"));
+    searches[1]!.resolve(makeTrack("late-2"));
     await Promise.all([first, second]);
     expect(joined).toEqual([]);
     expect(manager.getQueue("g1").isEmpty()).toBe(true);
@@ -130,10 +131,10 @@ describe("MediaPlayerManager request cancellation", () => {
       return track;
     };
     await manager.skip("g1");
-    searches[0].resolve(makeTrack("late"));
+    searches[0]!.resolve(makeTrack("late"));
     await stale;
     const player = (manager as any).players.get("g1");
-    expect(searches[0].signal?.aborted).toBe(true);
+    expect(searches[0]!.signal?.aborted).toBe(true);
     expect(player.tracks.map((track: any) => track.id)).toEqual(selected);
     expect(selected).toHaveLength(1);
     expect(queue.getLength()).toBe(2);
@@ -144,12 +145,12 @@ describe("MediaPlayerManager request cancellation", () => {
     const stale = manager.play("g1", "stale", user, guildChannel("g1") as any, voiceChannel("g1") as any);
     await Promise.resolve();
     await manager.cleanupGuild("g1");
-    searches[0].resolve(makeTrack("late"));
+    searches[0]!.resolve(makeTrack("late"));
     await stale;
     expect((manager as any).searchControllers.has("g1")).toBe(false);
     const fresh = manager.play("g2", "fresh", user, guildChannel("g2") as any, voiceChannel("g2") as any);
     await Promise.resolve();
-    searches[1].resolve(makeTrack("fresh"));
+    searches[1]!.resolve(makeTrack("fresh"));
     expect((await fresh)?.id).toBe("fresh");
     expect(joined).toEqual(["g2"]);
     expect((manager as any).players.get("g2").tracks.map((track: any) => track.id)).toEqual(["fresh"]);
@@ -157,8 +158,8 @@ describe("MediaPlayerManager request cancellation", () => {
     const another = manager.play("g3", "pending", user, guildChannel("g3") as any, voiceChannel("g3") as any);
     await Promise.resolve();
     await manager.cleanupAll();
-    expect(searches[2].signal?.aborted).toBe(true);
-    searches[2].resolve(makeTrack("too-late"));
+    expect(searches[2]!.signal?.aborted).toBe(true);
+    searches[2]!.resolve(makeTrack("too-late"));
     await another;
     expect((manager as any).searchControllers.size).toBe(0);
     expect((manager as any).players.size).toBe(0);
@@ -194,7 +195,7 @@ describe("MediaPlayerManager request cancellation", () => {
     };
     const initial = manager.play("g1", "initial", user, guildChannel("g1") as any, voiceChannel("g1") as any);
     await Promise.resolve();
-    searches[0].resolve(makeTrack("initial"));
+    searches[0]!.resolve(makeTrack("initial"));
     for (let i = 0; i < 6; i++) await Promise.resolve();
     const queue = manager.getQueue("g1");
     queue.add(makeTrack("queued-a"));
@@ -213,18 +214,18 @@ describe("MediaPlayerManager request cancellation", () => {
   test("ordinary results preserve queueing and playback; ordinary errors are logged", async () => {
     const first = manager.play("g1", "one", user, guildChannel("g1") as any, voiceChannel("g1") as any);
     await Promise.resolve();
-    searches[0].resolve(makeTrack("one"));
+    searches[0]!.resolve(makeTrack("one"));
     expect((await first)?.id).toBe("one");
     const second = manager.play("g1", "two", user, guildChannel("g1") as any);
     await Promise.resolve();
-    searches[1].resolve(makeTrack("two"));
+    searches[1]!.resolve(makeTrack("two"));
     expect((await second)?.id).toBe("two");
     expect(manager.getQueue("g1").getLength()).toBe(2);
     expect((manager as any).players.get("g1").tracks.map((track: any) => track.id)).toEqual(["one"]);
 
     const failed = manager.play("g2", "broken", user, guildChannel("g2") as any);
     await Promise.resolve();
-    searches[2].reject(new Error("ordinary lookup failure"));
+    searches[2]!.reject(new Error("ordinary lookup failure"));
     expect(await failed).toBeNull();
     expect(errors.some((args) => String(args[0]).includes("Play error"))).toBe(true);
   });
