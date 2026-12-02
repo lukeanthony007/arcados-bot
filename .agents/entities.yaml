@@ -1,0 +1,32 @@
+# Where ariya-bot's codebase things live. Animus reads these directly with no model.
+# Community members and channels live in Postgres (arcados) and stay out of tracked markdown.
+- kind: feature
+  from: { files: "src/features/**/*.ts" }
+  fields:
+    feature: { from: path, match: "^src/features/([^/]+)/" }
+  id: feature
+  name: feature
+  skip_without: feature
+- kind: file
+  from: { files: "src/**/*.ts" }
+  fields:
+    feature: { from: path, match: "^src/features/([^/]+)/" }
+    tail: { from: path, match: "([^/]+/[^/]+\\.ts)$" }
+    base: { from: name, match: "^([a-z0-9]+-[a-z0-9-]+\\.ts)$" }
+  id: path
+  aliases: [tail, base]
+  attributes: [dir]
+  edges:
+    - { relation: in, field: feature, to: feature }
+- kind: migration
+  from: { files: "src/database/migrations/*.sql" }
+  id: stem
+  name: stem
+- kind: page
+  from: { files: "*.md" }
+  fields:
+    slug: { from: stem, match: "^(.+[_-].+)$" }
+  id: name
+  aliases: [slug]
+  attributes: [title]
+  skip_without: title
