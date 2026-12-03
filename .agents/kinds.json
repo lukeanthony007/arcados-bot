@@ -43,7 +43,46 @@
         "name": "opted_out",
         "type": "text"
       }
-    ]
+    ],
+    "page": {
+      "sections": [
+        {
+          "heading": "Who they are here",
+          "about": "how the server shows them: their names and when they joined, from what they wrote",
+          "from": [
+            "words"
+          ]
+        },
+        {
+          "heading": "What they write about",
+          "about": "the subjects of their own messages",
+          "from": [
+            "words"
+          ]
+        },
+        {
+          "heading": "How they write",
+          "about": "the way their messages read: their length, their tone, what they quote",
+          "from": [
+            "words"
+          ]
+        },
+        {
+          "heading": "Lately",
+          "about": "what their newest messages say",
+          "from": [
+            "words"
+          ]
+        }
+      ],
+      "figures": [],
+      "notable": {
+        "words": 30
+      },
+      "refresh": {
+        "min_moved": 25
+      }
+    }
   },
   {
     "name": "guild",
