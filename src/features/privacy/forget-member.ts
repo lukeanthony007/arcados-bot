@@ -99,6 +99,17 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 					FROM conversation_segments s WHERE ${touched("s")}) k
 				WHERE k.id = cs.id`,
 		});
+		// Conversations they were not in can still name them: the attention map and the roles hold ids of whoever was mentioned or left unattended.
+		const naming = columnsPresent(schema, "conversation_segments", ["focus", "dynamics"]);
+		if (naming.length > 0) {
+			const holds = `position(${USER_PARAM} in ${naming.map(column => `COALESCE(${column}::text, '')`).join(" || ' ' || ")}) > 0 AND NOT (participants @> ARRAY[${USER_PARAM}])`;
+			add({
+				table: "conversation_segments",
+				what: `blank the ${naming.join(" and ")} of other conversations that name them (recomputed by the next pass over the conversation)`,
+				count: rowsWhere("conversation_segments", holds),
+				apply: `UPDATE conversation_segments SET ${naming.map(column => `${column} = NULL`).join(", ")} WHERE ${holds}`,
+			});
+		}
 	}
 	if (hasColumns(schema, "conversation_exchanges", "from_user", "to_user")) {
 		add({ table: "conversation_exchanges", what: "delete exchanges from or to them", count: rowsWhere("conversation_exchanges", `from_user = ${USER_PARAM} OR to_user = ${USER_PARAM}`), apply: `DELETE FROM conversation_exchanges WHERE from_user = ${USER_PARAM} OR to_user = ${USER_PARAM}` });
@@ -132,6 +143,12 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 	}
 
 	// What was written about them.
+	if (hasColumns(schema, "user_profiles", "user_id", "dossier")) {
+		const reset = columnsPresent(schema, "user_profiles", ["dossier", "summary", "dossier_written_at"]).map(column => `${column} = NULL`);
+		for (const counter of columnsPresent(schema, "user_profiles", ["dossier_message_count", "dossier_conversation_count"])) reset.push(`${counter} = 0`);
+		const holds = `user_id <> ${USER_PARAM} AND position(${USER_PARAM} in dossier::text) > 0`;
+		add({ table: "user_profiles", what: "reset other members' dossiers that name them (the stale check writes them again, without them)", count: rowsWhere("user_profiles", holds), apply: `UPDATE user_profiles SET ${reset.join(", ")} WHERE ${holds}` });
+	}
 	if (hasColumns(schema, "user_profiles", "user_id")) {
 		add({ table: "user_profiles", what: "delete their profile and dossier", count: rowsWhere("user_profiles", `user_id = ${USER_PARAM}`), apply: `DELETE FROM user_profiles WHERE user_id = ${USER_PARAM}` });
 	}
@@ -177,6 +194,12 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 	}
 	if (hasColumns(schema, "roles", "owner_id")) {
 		add({ table: "roles", what: "clear them as a role's owner (role sync gives an ownerless role to the bot's owner)", count: rowsWhere("roles", `owner_id = ${USER_PARAM}`), apply: `UPDATE roles SET owner_id = NULL WHERE owner_id = ${USER_PARAM}` });
+	}
+
+	// Derived profile columns an older version of the bot wrote on `members`: another member's row that names them is emptied in that column.
+	for (const column of columnsPresent(schema, "members", ["relationship_network", "psych_profile", "behavior_patterns", "temporal_profile", "summary", "notes"])) {
+		const holds = `user_id <> ${USER_PARAM} AND position(${USER_PARAM} in ${column}::text) > 0`;
+		add({ table: "members", what: `empty the ${column} of other members' rows that name them`, count: rowsWhere("members", holds), apply: `UPDATE members SET ${column} = NULL WHERE ${holds}` });
 	}
 
 	// Their member rows stay as a blank row that says opted out.

@@ -12,7 +12,7 @@
  * not run it or pass it: it prints the four lines to type in a session started in the Home's folder, in the order the plan gives (opt-out first,
  * which this script sets; then the purge). Run by Luke only: a member asks Luke after `/privacy optout`.
  *
- * Exit status: 0 done (or counted), 2 wrong arguments, 3 the scan found the id somewhere the forget does not leave it.
+ * Exit status: 0 done (or counted), 2 wrong arguments, 3 the scan found the id somewhere the forget does not leave it, 4 done in Postgres but the Home's spool refused the rows.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -69,9 +69,13 @@ function homeHoldsMember(): string {
 
 const url = readPostgresUrl(home);
 
+/** `--confirm` needs the column that keeps the blanked member row opted out; the bot creates it when it starts with this version. */
+const SWITCH_MISSING = "members.opted_out does not exist yet: start the bot with this version once (it adds the column), then run this again. Nothing was changed.";
+
 if (!confirm) {
 	await readOnlyPostgres(url, async tx => {
 		const schema = await readPublicSchema(tx);
+		if (schema.get("members")?.has("opted_out") !== true) console.log(`Note: ${SWITCH_MISSING}`);
 		printSteps("Dry run: what --confirm would do (counts only; nothing is changed)", await runForgetSteps(tx, planForgetSteps(schema), userId, false));
 		printResidue("Columns that hold the id today", await scanForUserResidue(tx, schema, userId));
 	});
@@ -84,22 +88,33 @@ if (!confirm) {
 const sql = new Bun.SQL(url);
 let leftover: ResidueRow[] = [];
 let spooled = 0;
+let spoolFailure: string | undefined;
 try {
 	await sql.begin(async (tx: Bun.SQL) => {
 		const schema = await readPublicSchema(tx);
+		if (schema.get("members")?.has("opted_out") !== true) {
+			console.error(SWITCH_MISSING);
+			process.exit(2);
+		}
 		printSteps("Forgotten in Postgres", await runForgetSteps(tx, planForgetSteps(schema), userId, true));
 		leftover = await scanForUserResidue(tx, schema, userId);
-		spooled = await spoolBlankedMembers(tx);
 	});
+	// After the commit: a Home that cannot take the rows must not undo a forget that already happened.
+	try {
+		spooled = await spoolBlankedMembers(sql);
+	} catch (error) {
+		spoolFailure = (error as { code?: unknown } | null)?.code?.toString() ?? "UNCODED";
+	}
 } finally {
 	await sql.close();
 }
 printResidue("Columns that still hold the id", leftover);
 const unexpected = unexpectedResidue(leftover);
-console.log(`\nBlanked member rows kept, so the bot stores none of their messages again: ${spooled}; sent to the Home's spool.`);
+console.log(`\nBlanked member rows kept, so the bot stores none of their messages again: ${spooled > 0 ? `${spooled}, sent to the Home's spool` : spoolFailure === undefined ? "none held" : `not sent to the Home's spool (${spoolFailure}); the committed forget stands`}.`);
 console.log("\nNow forget them in the Home. In a session started in the Home's folder, type (the engine asks a person to confirm):");
 for (const line of homePurgeCommands(userId)) console.log(`  ${line}`);
 console.log("\nWhat neither can reach: text already sent to a model, backups of the database, and the engine's own list of what a purge cannot remove (shown by `show`).");
+if (spoolFailure !== undefined) process.exitCode = 4;
 if (unexpected.length > 0) {
 	console.error(`\nThe id is still held by ${unexpected.length} columns that the forget does not leave it in (listed above). Postgres was changed; look at them.`);
 	process.exit(3);

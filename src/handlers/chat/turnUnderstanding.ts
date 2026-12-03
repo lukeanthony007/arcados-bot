@@ -21,9 +21,9 @@ import { getPairExchangeNotes } from "../../features/social-intelligence/facts/e
 import { getPairDossier } from "../../features/social-intelligence/understanding/pairDossier";
 import type { MemberDossier } from "../../features/social-intelligence/understanding/types";
 import type { PostgreSQLManager } from "../../database/PostgreSQLManager";
+import { participantsNotOptedOutSql, userNotOptedOutSql } from "../../features/privacy/optOut";
 import { SLUR_PATTERN } from "../../features/user-personas/personaPrompt";
 
-import { participantsNotOptedOutSql, userNotOptedOutSql } from "../../features/privacy/optOut";
 const MAX_OTHERS = 2;
 const MAX_CONNECTIONS = 6;
 const MAX_NOTES = 4;

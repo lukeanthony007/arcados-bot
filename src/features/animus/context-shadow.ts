@@ -7,6 +7,7 @@
  * error line only its code. Never throws into a handler. The port is opened once per process, over the Home named by `ARIYA_ANIMUS_HOME`
  * (read-only use: `context` opens the stores read-only for each call).
  */
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import { ANIMUS_PORT_BUNDLE } from "./spool";
@@ -46,11 +47,18 @@ export function subjectIdsOfTurn(turn: ContextTurn): string[] {
 }
 
 /**
- * The agency address the engine gives a Home folder: its path under the person's home folder, lower-case, joined with `/`
+ * The agency address the engine gives a Home folder: its path under the person's home folder (`$HOME`, as the engine reads it), lower-case, joined with `/`
  * (`<home>/Source/study/x` is `source/study/x`). Undefined for a folder outside the home folder.
  */
-export function animusAddressOf(agencyDir: string, home: string = homedir()): string | undefined {
-	const inside = relative(resolve(home), resolve(agencyDir));
+export function animusAddressOf(agencyDir: string, home: string = process.env.HOME || homedir()): string | undefined {
+	const real = (path: string): string => {
+		try {
+			return realpathSync(resolve(path));
+		} catch {
+			return resolve(path);
+		}
+	};
+	const inside = relative(real(home), real(agencyDir));
 	if (inside === "" || inside.startsWith("..") || resolve(inside) === inside) return undefined;
 	return inside.split(sep).map(part => part.toLowerCase()).join("/");
 }
