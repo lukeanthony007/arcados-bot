@@ -1,0 +1,217 @@
+[
+  {
+    "name": "member",
+    "key": "user_id",
+    "names": [
+      "nick",
+      "display_name",
+      "global_name",
+      "username"
+    ],
+    "history": {
+      "keep": 5
+    },
+    "person": {
+      "out": "opted_out"
+    },
+    "fields": [
+      {
+        "name": "user_id",
+        "type": "text"
+      },
+      {
+        "name": "username",
+        "type": "text"
+      },
+      {
+        "name": "display_name",
+        "type": "text"
+      },
+      {
+        "name": "global_name",
+        "type": "text"
+      },
+      {
+        "name": "nick",
+        "type": "text"
+      },
+      {
+        "name": "bot",
+        "type": "text"
+      },
+      {
+        "name": "opted_out",
+        "type": "text"
+      }
+    ]
+  },
+  {
+    "name": "guild",
+    "key": "id",
+    "names": [
+      "name"
+    ],
+    "history": {
+      "keep": 5
+    },
+    "fields": [
+      {
+        "name": "id",
+        "type": "text"
+      },
+      {
+        "name": "name",
+        "type": "text"
+      },
+      {
+        "name": "member_count",
+        "type": "number"
+      },
+      {
+        "name": "active",
+        "type": "text"
+      }
+    ]
+  },
+  {
+    "name": "channel",
+    "key": "id",
+    "names": [
+      "name"
+    ],
+    "history": {
+      "keep": 5
+    },
+    "fields": [
+      {
+        "name": "id",
+        "type": "text"
+      },
+      {
+        "name": "guild",
+        "type": "ref",
+        "to": "guild",
+        "indexed": true
+      },
+      {
+        "name": "name",
+        "type": "text"
+      },
+      {
+        "name": "type",
+        "type": "number"
+      },
+      {
+        "name": "parent",
+        "type": "text"
+      },
+      {
+        "name": "nsfw",
+        "type": "text"
+      },
+      {
+        "name": "active",
+        "type": "text"
+      }
+    ]
+  },
+  {
+    "name": "membership",
+    "key": "id",
+    "names": [],
+    "history": {
+      "keep": 5
+    },
+    "fields": [
+      {
+        "name": "id",
+        "type": "text"
+      },
+      {
+        "name": "guild",
+        "type": "ref",
+        "to": "guild",
+        "indexed": true
+      },
+      {
+        "name": "member",
+        "type": "ref",
+        "to": "member",
+        "indexed": true
+      },
+      {
+        "name": "nick",
+        "type": "text"
+      },
+      {
+        "name": "joined_at",
+        "type": "date"
+      },
+      {
+        "name": "active",
+        "type": "text"
+      },
+      {
+        "name": "roles",
+        "type": "text"
+      }
+    ]
+  },
+  {
+    "name": "message",
+    "key": "id",
+    "names": [],
+    "history": {
+      "keep": 5
+    },
+    "words": {
+      "text": "content",
+      "speaker": "author",
+      "at": "created_at"
+    },
+    "fields": [
+      {
+        "name": "id",
+        "type": "text"
+      },
+      {
+        "name": "guild",
+        "type": "ref",
+        "to": "guild"
+      },
+      {
+        "name": "channel",
+        "type": "ref",
+        "to": "channel",
+        "indexed": true
+      },
+      {
+        "name": "author",
+        "type": "ref",
+        "to": "member",
+        "indexed": true
+      },
+      {
+        "name": "created_at",
+        "type": "date",
+        "indexed": true
+      },
+      {
+        "name": "edited_at",
+        "type": "date"
+      },
+      {
+        "name": "reply_to",
+        "type": "text"
+      },
+      {
+        "name": "attachments",
+        "type": "number"
+      },
+      {
+        "name": "content",
+        "type": "text"
+      }
+    ]
+  }
+]
