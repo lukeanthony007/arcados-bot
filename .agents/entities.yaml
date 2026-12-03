@@ -1,5 +1,6 @@
 # Where ariya-bot's codebase things live. Animus reads these directly with no model.
-# Community members and channels live in Postgres (arcados) and stay out of tracked markdown.
+# These are the codebase's things only. Community members, channels, guilds and messages are not here: ariya-bot spools them into the domain store
+# (kinds in .agents/kinds.json, adapters in .agents/sources/), kept in the untracked .agents/memory and never in tracked markdown. Postgres (arcados) stays the bot's own state.
 - kind: feature
   from: { files: "src/features/**/*.ts" }
   fields:

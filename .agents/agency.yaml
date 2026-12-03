@@ -1,5 +1,10 @@
 version: 1
 summary: "ariya-bot, a Discord bot in use, and the research on community dynamics and network analysis done from the servers it sits in."
+purpose:
+  tracks: "the members, memberships, guilds, channels and messages of the Discord servers ariya-bot sits in"
+  sources: "ariya-bot, which spools one item a row of its Postgres tables as it writes them (src/features/animus)"
+  produces: "member pages from their own words, and the record the bot's replies read their context from"
+  cadence: "live as messages arrive; the drain runs outside the bot"
 not_for: "Other bots or services, or Animus's design in general."
 examples:
   - "Map who talks to whom in the server."

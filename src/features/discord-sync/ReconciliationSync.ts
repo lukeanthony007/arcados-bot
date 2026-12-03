@@ -8,6 +8,7 @@ import { EnrichmentLayer } from "../social-intelligence/enrichment-pipeline/Enri
 import { config } from "../../config/index.js";
 import type { SyncCoordinator } from "./SyncCoordinator.js";
 import type { PostgreSQLManager } from "../../database/PostgreSQLManager.js";
+import { shadowWriteMembers } from "../animus/hooks.js";
 import { timeOperation } from "../../utils/timing.js";
 
 type BackfilledMessage = {
@@ -267,9 +268,10 @@ export class ReconciliationSync {
       const departed = await this.db.query(
         `UPDATE members SET active = false, updated_at = NOW()
          WHERE guild_id = $1 AND active = true AND NOT (user_id = ANY($2::text[]))
-         RETURNING user_id`,
+         RETURNING *`,
         [guild.id, membersArray.map((m) => m.user.id)]
       );
+      if (departed.success) shadowWriteMembers(departed.data);
       const count = departed.success ? (departed.data?.length ?? 0) : 0;
       if (count > 0) {
         console.log(`   👥 ReconciliationSync: ${count} member(s) marked as no longer in the server`);
