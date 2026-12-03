@@ -75,6 +75,8 @@ export interface MemberData {
 
   // Metadata
   active: boolean;
+  /** The member ran /privacy optout: the bot reads none of their words (features/privacy). */
+  opted_out?: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -352,6 +354,12 @@ export class PostgreSQLManager {
 					updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
 					UNIQUE(guild_id, user_id)
 				)
+			`);
+
+      // The member's own switch (/privacy optout|optin): kept on every row of the user; readers skip an opted-out member
+      await client.query(`
+				ALTER TABLE members ADD COLUMN IF NOT EXISTS opted_out BOOLEAN NOT NULL DEFAULT false;
+				CREATE INDEX IF NOT EXISTS idx_members_opted_out ON members(user_id) WHERE opted_out;
 			`);
 
       // User profiles: aliases plus the member dossier (understanding/memberDossier.ts)
@@ -1110,8 +1118,14 @@ export class PostgreSQLManager {
         );
       }
 
-      shadowWriteMembers([result.rows[0]]);
-      return { success: true, data: result.rows[0] };
+      // A user's opt-out holds in every guild: a row made for a guild they were not in before carries it, and the Animus member item built from it says so.
+      let memberRow = result.rows[0];
+      if (memberRow && !memberRow.opted_out && (await this.optedOutUserIds()).has(memberRow.user_id)) {
+        const inherited = await client.query("UPDATE members SET opted_out = true WHERE id = $1 RETURNING *", [memberRow.id]);
+        memberRow = inherited.rows[0] ?? memberRow;
+      }
+      shadowWriteMembers([memberRow]);
+      return { success: true, data: memberRow };
     } catch (error) {
       console.error("🔸 Failed to upsert member:", error);
       return {
@@ -1182,6 +1196,11 @@ export class PostgreSQLManager {
   ): Promise<DatabaseResult<MessageData>> {
     if (!this.isConnected()) {
       return { success: false, error: "Database not connected" };
+    }
+
+    // A member who opted out is not remembered: their messages are not stored, whatever the path that brings them in.
+    if ((await this.optedOutUserIds()).has(messageData.author_id)) {
+      return { success: true };
     }
 
     const client = await this.pool!.connect();
@@ -1402,6 +1421,58 @@ export class PostgreSQLManager {
       client.release();
     }
   }
+
+  /**
+   * The users who opted out, read at most every OPTED_OUT_CACHE_MS so a message does not cost a query. A failed read keeps the last answer:
+   * an opt-out made in another process (the forget script) is seen within that time.
+   */
+  async optedOutUserIds(): Promise<ReadonlySet<string>> {
+    const now = Date.now();
+    if (this.optedOutCache && now - this.optedOutCache.at < PostgreSQLManager.OPTED_OUT_CACHE_MS) return this.optedOutCache.ids;
+    if (!this.isConnected()) return this.optedOutCache?.ids ?? new Set();
+    try {
+      const result = await this.pool!.query("SELECT DISTINCT user_id FROM members WHERE opted_out = true");
+      this.optedOutCache = { at: now, ids: new Set(result.rows.map((row: { user_id: string }) => row.user_id)) };
+    } catch (error) {
+      console.error("🔸 Failed to read opted-out members:", error);
+      this.optedOutCache = { at: now, ids: this.optedOutCache?.ids ?? new Set() };
+    }
+    return this.optedOutCache.ids;
+  }
+
+  private optedOutCache: { at: number; ids: ReadonlySet<string> } | null = null;
+  private static readonly OPTED_OUT_CACHE_MS = 30_000;
+
+  /**
+   * Set or clear a user's opt-out on every member row of theirs, and send each changed row to the Animus spool (the row carries `opted_out`,
+   * so the Home's `out` field drops or restores their words). Opting out also stops a persona of theirs from speaking. The count of rows
+   * changed is returned; zero means the bot holds no member row for the user.
+   */
+  async setMemberOptedOut(userId: string, optedOut: boolean): Promise<DatabaseResult<{ rows: number }>> {
+    if (!this.isConnected()) {
+      return { success: false, error: "Database not connected" };
+    }
+    const client = await this.pool!.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query(
+        "UPDATE members SET opted_out = $2, updated_at = NOW() WHERE user_id = $1 RETURNING *",
+        [userId, optedOut]
+      );
+      if (optedOut) await client.query("DELETE FROM guild_active_personas WHERE user_id = $1", [userId]);
+      await client.query("COMMIT");
+      this.optedOutCache = null;
+      shadowWriteMembers(updated.rows);
+      return { success: true, data: { rows: updated.rows.length } };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      console.error("🔸 Failed to set member opt-out:", error);
+      return { success: false, error: error instanceof Error ? error.message : "Unknown error" };
+    } finally {
+      client.release();
+    }
+  }
+
 
   // User profile operations
   async getUserProfile(
