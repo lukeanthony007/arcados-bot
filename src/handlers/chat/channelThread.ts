@@ -15,6 +15,20 @@ export interface ThreadLine {
 	attachments?: string[];
 }
 
+/** What a line says in place of the words of a member who opted out. */
+export const WITHHELD_LINE_TEXT = "(withheld: the author opted out of the bot's memory)";
+
+/**
+ * Replaces the words, and the attachments, of every line written by a member who opted out, except the line being answered (its author is
+ * talking to the bot, so it is the turn itself). The line stays so the order and the reply targets of the others still read.
+ */
+export function withholdOptedOutLines(lines: ThreadLine[], optedOut: ReadonlySet<string>, answeringId: string): ThreadLine[] {
+	if (optedOut.size === 0) return lines;
+	return lines.map((line) =>
+		optedOut.has(line.authorId) && line.id !== answeringId ? { ...line, content: WITHHELD_LINE_TEXT, attachments: undefined } : line,
+	);
+}
+
 const CLIP = 400;
 const ZONE = "America/New_York";
 

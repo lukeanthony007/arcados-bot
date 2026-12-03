@@ -23,6 +23,7 @@ import type { MemberDossier } from "../../features/social-intelligence/understan
 import type { PostgreSQLManager } from "../../database/PostgreSQLManager";
 import { SLUR_PATTERN } from "../../features/user-personas/personaPrompt";
 
+import { participantsNotOptedOutSql, userNotOptedOutSql } from "../../features/privacy/optOut";
 const MAX_OTHERS = 2;
 const MAX_CONNECTIONS = 6;
 const MAX_NOTES = 4;
@@ -200,7 +201,7 @@ async function loadNames(
 	const result = await db.query(
 		`SELECT user_id, COALESCE(nick, display_name, global_name, username) AS name,
 			ARRAY_REMOVE(ARRAY[nick, display_name, global_name, username], NULL) AS aliases
-		FROM members WHERE guild_id = $1 AND bot = false`,
+		FROM members m WHERE m.guild_id = $1 AND m.bot = false AND ${userNotOptedOutSql("m.user_id")}`,
 		[guildId],
 	);
 	return result.success && result.data ? result.data : [];
@@ -213,7 +214,7 @@ async function loadDossiers(
 ): Promise<Map<string, MemberDossier>> {
 	const result = await db.query(
 		`SELECT user_id, dossier FROM user_profiles
-		WHERE guild_id = $1 AND user_id = ANY($2::text[]) AND dossier IS NOT NULL`,
+		WHERE guild_id = $1 AND user_id = ANY($2::text[]) AND dossier IS NOT NULL AND ${userNotOptedOutSql("user_profiles.user_id")}`,
 		[guildId, ids],
 	);
 	const map = new Map<string, MemberDossier>();
@@ -238,7 +239,7 @@ async function loadPair(
 		getPairExchangeNotes(db, guildId, left.user_id, right.user_id, MAX_NOTES),
 		db.query(
 			`SELECT start_time, topic_label, summary FROM conversation_segments
-			WHERE guild_id = $1 AND $2 = ANY(participants) AND $3 = ANY(participants)
+			WHERE guild_id = $1 AND $2 = ANY(participants) AND $3 = ANY(participants) AND ${participantsNotOptedOutSql("participants")}
 				AND summary IS NOT NULL
 			ORDER BY start_time DESC LIMIT $4`,
 			[guildId, left.user_id, right.user_id, MAX_CONVERSATIONS],
@@ -281,6 +282,9 @@ export async function buildTurnUnderstanding(
 	turn: TurnPeople,
 ): Promise<string> {
 	if (!db.isConnected()) return "";
+	const optedOut = await db.optedOutUserIds();
+	// A member who opted out is not read at all: no card for them, and nobody's block names them.
+	if (optedOut.has(turn.speakerId)) return "";
 	try {
 		const members = await loadNames(db, guildId);
 		const byId = new Map(members.map((member) => [member.user_id, member]));
@@ -298,7 +302,9 @@ export async function buildTurnUnderstanding(
 
 		const dossiers = await loadDossiers(db, guildId, [speaker.user_id, ...others.map((m) => m.user_id)]);
 		const [connections, attention, pairs] = await Promise.all([
-			getConnections(db, guildId, speaker.user_id, MAX_CONNECTIONS),
+			getConnections(db, guildId, speaker.user_id, MAX_CONNECTIONS + optedOut.size).then((list) =>
+				list.filter((connection) => !optedOut.has(connection.user_id)).slice(0, MAX_CONNECTIONS),
+			),
 			getAttentionProfile(db, guildId, speaker.user_id),
 			Promise.all(others.map((other) => loadPair(db, guildId, speaker, other))),
 		]);

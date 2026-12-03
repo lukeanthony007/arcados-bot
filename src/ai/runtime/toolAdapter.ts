@@ -5,6 +5,11 @@ import type {
 	ToolContext,
 } from "../tools/registry/DatabaseTools";
 
+import {
+	OPTED_OUT_TOOL_REPLY,
+	parametersNameOptedOutMember,
+} from "../../features/privacy/optOut";
+
 /** Per-call cap on tool output sent to the model */
 const MAX_TOOL_OUTPUT_CHARS = 4000;
 
@@ -24,6 +29,9 @@ export function adaptTool(
 		parameters: tool.parameters as never,
 		loadMode: "essential",
 		async execute(_toolCallId: string, params: Record<string, unknown>) {
+			if (parametersNameOptedOutMember(params, await context.db.optedOutUserIds())) {
+				return { content: [{ type: "text", text: OPTED_OUT_TOOL_REPLY }], details: {} };
+			}
 			const result = await tool.execute(params, context);
 			const text = typeof result === "string" ? result : formatResult(result);
 			const capped =

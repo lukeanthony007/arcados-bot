@@ -22,6 +22,11 @@ import {
 } from "../social-intelligence/facts/closeness";
 import { getPairExchangeNotes } from "../social-intelligence/facts/exchanges";
 import { getPairDossier } from "../social-intelligence/understanding/pairDossier";
+import {
+	authorNotOptedOutSql,
+	participantsNotOptedOutSql,
+	userNotOptedOutSql,
+} from "../privacy/optOut";
 import { SLUR_PATTERN } from "./personaPrompt";
 
 /** People to add history for per turn */
@@ -88,12 +93,10 @@ async function describeTopInteractions(
 	guildId: string,
 	persona: UserPersonaData,
 ): Promise<string> {
-	const connections = await getConnections(
-		db,
-		guildId,
-		persona.user_id,
-		TOP_CONNECTIONS,
-	);
+	const optedOut = await db.optedOutUserIds();
+	const connections = (
+		await getConnections(db, guildId, persona.user_id, TOP_CONNECTIONS)
+	).filter((connection) => !optedOut.has(connection.user_id));
 	const attention = await getAttentionProfile(db, guildId, persona.user_id);
 	if (connections.length === 0 && !attention) return "";
 
@@ -124,7 +127,7 @@ async function loadMemberNames(
 	const result = await db.query(
 		`SELECT user_id, COALESCE(nick, display_name, global_name, username) AS name,
 			ARRAY_REMOVE(ARRAY[nick, display_name, global_name, username], NULL) AS aliases
-		FROM members WHERE guild_id = $1 AND bot = false`,
+		FROM members m WHERE m.guild_id = $1 AND m.bot = false AND ${userNotOptedOutSql("m.user_id")}`,
 		[guildId],
 	);
 	return result.success && result.data ? result.data : [];
@@ -180,7 +183,7 @@ async function describeHistory(
 			getPairDossier(db, guildId, persona.user_id, personId),
 			db.query(
 				`SELECT start_time, topic_label, summary FROM conversation_segments
-			WHERE guild_id = $1 AND $2 = ANY(participants) AND $3 = ANY(participants) AND summary IS NOT NULL
+			WHERE guild_id = $1 AND $2 = ANY(participants) AND $3 = ANY(participants) AND summary IS NOT NULL AND ${participantsNotOptedOutSql("participants")}
 			ORDER BY start_time DESC LIMIT $4`,
 				[guildId, persona.user_id, personId, MAX_CONVERSATIONS],
 			),
@@ -283,7 +286,7 @@ async function messagesAbout(
 		.map((alias) => `%${alias}%`);
 	const result = await db.query(
 		`SELECT m.content, m.created_at FROM messages m
-		WHERE m.guild_id = $1 AND m.author_id = $2 AND length(trim(m.content)) >= 8
+		WHERE m.guild_id = $1 AND m.author_id = $2 AND ${authorNotOptedOutSql("m")} AND length(trim(m.content)) >= 8
 		AND (
 			m.content LIKE '%<@' || $3 || '>%'
 			OR m.content ILIKE ANY($4::text[])

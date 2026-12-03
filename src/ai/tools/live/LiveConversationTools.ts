@@ -5,6 +5,10 @@ import {
 import type { EpisodeFocus } from "../../../features/social-intelligence/conversations/attention";
 import { describeFocus } from "../../../features/social-intelligence/conversations/focusText";
 import type { DatabaseTool, ToolContext } from "../registry/DatabaseTools";
+import {
+	authorNotOptedOutSql,
+	participantsNotOptedOutSql,
+} from "../../../features/privacy/optOut";
 
 interface SegmentRow {
 	id: string;
@@ -77,7 +81,7 @@ async function getActiveSegments(
 		`SELECT id, channel_id, participants, message_ids, message_count, start_time, end_time,
             summary, topic_label, status
      FROM conversation_segments
-     WHERE guild_id = $1 AND channel_id = $2 AND status = 'active'
+     WHERE guild_id = $1 AND channel_id = $2 AND status = 'active' AND ${participantsNotOptedOutSql("participants")}
      ORDER BY end_time DESC`,
 		[context.guildId, channelId],
 	);
@@ -141,7 +145,7 @@ export const getLiveConversationContext: DatabaseTool = {
 					? await context.db.query(
 							`SELECT id, author_id, content, created_at, referenced_message_id
                FROM messages
-               WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true
+               WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true AND ${authorNotOptedOutSql()}
                ORDER BY created_at DESC
                LIMIT $3`,
 							[messageIds, context.guildId, messageLimit],

@@ -8,6 +8,10 @@ import {
   describeStructureOverview,
   getSocialStructure,
 } from "../../../features/social-intelligence/facts/attention";
+import {
+  authorNotOptedOutSql,
+  participantsNotOptedOutSql,
+} from "../../../features/privacy/optOut";
 
 /**
  * Get server/guild statistics
@@ -144,6 +148,7 @@ export const getActiveMembersTool: DatabaseTool = {
            AND m.active = true
            AND m.created_at >= $2
            AND mem.bot = false
+           AND ${authorNotOptedOutSql("m")}
          GROUP BY m.author_id, mem.display_name, mem.username
          ORDER BY message_count DESC
          LIMIT $3`,
@@ -247,6 +252,7 @@ export const getTrendingTopicsTool: DatabaseTool = {
         FROM conversation_segments
         WHERE guild_id = $1
           AND start_time >= $2
+          AND ${participantsNotOptedOutSql("participants")}
           AND (topic_label IS NOT NULL OR summary IS NOT NULL)
         ORDER BY start_time DESC`,
         [context.guildId, since]

@@ -1,6 +1,7 @@
 import type { DatabaseTool, ToolContext } from "../registry/DatabaseTools.js";
 import { EmbeddingService } from "../../../features/social-intelligence/semantic-analysis/EmbeddingService.js";
 import { pgvector } from "../../../database/PostgreSQLManager.js";
+import { authorNotOptedOutSql } from "../../../features/privacy/optOut";
 
 /**
  * Search messages using semantic similarity (embeddings)
@@ -55,7 +56,7 @@ export const searchMessagesSemantic: DatabaseTool = {
 			}
 
 			// Build SQL query with filters
-			let whereConditions = ["m.guild_id = $1", "m.content IS NOT NULL", "LENGTH(m.content) > 0"];
+			let whereConditions = ["m.guild_id = $1", "m.content IS NOT NULL", "LENGTH(m.content) > 0", authorNotOptedOutSql("m")];
 			const queryParams: any[] = [context.guildId];
 			let paramIndex = 2;
 

@@ -3,6 +3,7 @@ import {
   type MemberData,
   type UserProfileData,
 } from "../../../database/PostgreSQLManager";
+import { OPTED_OUT_TOOL_REPLY } from "../../../features/privacy/optOut";
 import {
   type Connection,
   describeStrength,
@@ -97,11 +98,11 @@ export function formatConnection(conn: Connection): string {
 }
 
 /**
- * Resolve a user identifier (ID or name) to a Discord user ID.
+ * Look a user identifier (ID or name) up as a Discord user ID.
  * If the input is already a Discord ID (numeric, 17-19 digits), returns it as-is.
  * Otherwise, searches for the user by name and returns their ID.
  */
-export async function resolveUserId(
+async function lookUpUserId(
   identifier: string,
   guildId: string,
   db: ToolContext["db"]
@@ -198,4 +199,20 @@ export async function resolveUserId(
     success: false,
     error: `User "${identifier}" not found in this server. Try using searchUsers to find users by name.`,
   };
+}
+
+/**
+ * Resolve a user identifier (ID or name) to a Discord user ID, refusing a member who opted out: every tool that takes a
+ * person by name reaches them here, so none reads about one who asked not to be read.
+ */
+export async function resolveUserId(
+  identifier: string,
+  guildId: string,
+  db: ToolContext["db"]
+): Promise<{ success: boolean; userId?: string; error?: string }> {
+  const found = await lookUpUserId(identifier, guildId, db);
+  if (found.success && found.userId && (await db.optedOutUserIds()).has(found.userId)) {
+    return { success: false, error: OPTED_OUT_TOOL_REPLY };
+  }
+  return found;
 }

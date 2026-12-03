@@ -9,7 +9,7 @@ import type { Client, Message } from "discord.js";
 import { ChannelType } from "discord.js";
 import type { PostgreSQLManager, UserPersonaData } from "../../database/PostgreSQLManager";
 import { generateChatResponse } from "./chatResponse";
-import { formatChannelThread, type ThreadLine } from "./channelThread";
+import { formatChannelThread, type ThreadLine, withholdOptedOutLines } from "./channelThread";
 import type { ChatMessage } from "../../ai/runtime/OmpRuntime";
 import {
   getSessionByRepliedMessageId,
@@ -581,7 +581,12 @@ export class MessageHandler {
         if (ref) byId.set(ref.id, ref);
       }
       const botId = this.client.user?.id;
-      const lines = [...byId.values()].map((item) => this.toThreadLine(item, botId));
+      const optedOut = await this.db.optedOutUserIds();
+      const lines = withholdOptedOutLines(
+        [...byId.values()].map((item) => this.toThreadLine(item, botId)),
+        optedOut,
+        message.id,
+      );
       return formatChannelThread(lines, message.id);
     } catch (err) {
       console.error("🔸 Failed to load channel thread:", err);

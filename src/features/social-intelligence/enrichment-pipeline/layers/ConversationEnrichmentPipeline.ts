@@ -12,6 +12,7 @@
 import { pgvector, type PostgreSQLManager } from "../../../../database/PostgreSQLManager.js";
 import { type JsonObjectSchema, OmpRuntime } from "../../../../ai/runtime/OmpRuntime";
 import { SLUR_PATTERN } from "../../../user-personas/personaPrompt";
+import { authorNotOptedOutSql } from "../../../privacy/optOut";
 import { ENRICHMENT_SYSTEM_PROMPT } from "../enrichmentPrompt";
 import { TONES, VALENCES, type WrittenDynamics, toStoredDynamics } from "../../conversations/dynamics";
 import type { EpisodeFocus } from "../../conversations/attention";
@@ -204,7 +205,7 @@ export class ConversationEnrichmentPipeline {
 				`
 				SELECT id, author_id, content, created_at, attachments, embeds
 				FROM messages
-				WHERE id = ANY($1::TEXT[])
+				WHERE id = ANY($1::TEXT[]) AND ${authorNotOptedOutSql()}
 				ORDER BY created_at ASC
 				`,
 				[segment.message_ids],

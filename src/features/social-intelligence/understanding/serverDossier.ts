@@ -15,6 +15,7 @@ import {
 	getSocialStructure,
 } from "../facts/attention";
 import { type GraphSummary, summarizeGraph } from "../facts/graph";
+import { participantsNotOptedOutSql } from "../../privacy/optOut";
 import type { ServerDossier } from "./types";
 
 export const STALE_AFTER_CONVERSATIONS = 20;
@@ -229,14 +230,14 @@ export async function writeServerDossier(
 		db.query(
 			`SELECT id, channel_id, participants, summary, start_time
 				 FROM conversation_segments
-				 WHERE guild_id = $1 AND summary IS NOT NULL
+				 WHERE guild_id = $1 AND summary IS NOT NULL AND ${participantsNotOptedOutSql("participants")}
 				 ORDER BY start_time DESC LIMIT $2`,
 			[guildId, RECENT_CONVERSATIONS],
 		),
 		db.query(
 			`SELECT id, channel_id, participants, summary, start_time
 				 FROM conversation_segments
-				 WHERE guild_id = $1 AND summary IS NOT NULL
+				 WHERE guild_id = $1 AND summary IS NOT NULL AND ${participantsNotOptedOutSql("participants")}
 				   AND start_time > NOW() - make_interval(days => $3)
 				 ORDER BY COALESCE(array_length(participants, 1), 0) DESC, message_count DESC
 				 LIMIT $2`,
