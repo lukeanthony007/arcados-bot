@@ -12,7 +12,7 @@ import type { AnimusItem } from "./items";
 // The one line that names the engine's spool writer: the pinned bundle built by the engine's scripts/build-port.ts at one commit (3 modules,
 // none of the engine's own). A newer engine reaches the bot only when this folder is changed and the bot restarted (plan risk R6). Loaded with
 // `require` because the bundle is outside this project and has no types of its own.
-const ANIMUS_PORT_BUNDLE = "/home/luke/.local/share/animus/port/79d609aea9e0b2d1a41dc95cd8da7f7846474d13";
+const ANIMUS_PORT_BUNDLE = "/home/luke/.local/share/animus/port/9dee3492f6d8c5dcb1bcb8e8ea6304408d2a8ba7";
 const { writeSpoolItems } = require(`${ANIMUS_PORT_BUNDLE}/spool.js`) as {
 	writeSpoolItems: (agencyDir: string, source: string, items: readonly unknown[]) => string;
 };
