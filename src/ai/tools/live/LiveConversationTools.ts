@@ -430,6 +430,7 @@ export const getRecentChannelTopics: DatabaseTool = {
          WHERE guild_id = $1
            AND channel_id = $2
            AND end_time >= $3
+           AND ${participantsNotOptedOutSql("participants")}
          ORDER BY end_time DESC
          LIMIT $4`,
 				[context.guildId, channelId, lookbackTime, limit],
@@ -557,11 +558,13 @@ export const getServerActivitySummary: DatabaseTool = {
             WHERE cs2.channel_id = cs.channel_id
               AND cs2.guild_id = $1
               AND cs2.end_time >= $2
+              AND ${participantsNotOptedOutSql("cs2.participants")}
           ) AS unique_participants
         FROM conversation_segments cs
         LEFT JOIN channels c ON c.id = cs.channel_id AND c.guild_id = cs.guild_id
         WHERE cs.guild_id = $1
           AND cs.end_time >= $2
+          AND ${participantsNotOptedOutSql("cs.participants")}
         GROUP BY cs.channel_id, c.name
         ORDER BY conversation_count DESC
         LIMIT $3`,
@@ -589,6 +592,7 @@ export const getServerActivitySummary: DatabaseTool = {
             WHERE guild_id = $1
               AND channel_id = $2
               AND end_time >= $3
+              AND ${participantsNotOptedOutSql("participants")}
             ORDER BY end_time DESC
             LIMIT 3`,
 						[context.guildId, ch.channel_id, lookbackTime],
@@ -694,7 +698,7 @@ export const getConversationFocus: DatabaseTool = {
 			let row: FocusRow | undefined;
 			if (conversationId) {
 				const result = await context.db.query(
-					`${FOCUS_SELECT} WHERE guild_id = $1 AND id = $2`,
+					`${FOCUS_SELECT} WHERE guild_id = $1 AND id = $2 AND ${participantsNotOptedOutSql("participants")}`,
 					[context.guildId, conversationId],
 				);
 				row = result.success ? result.data?.[0] : undefined;
@@ -703,7 +707,7 @@ export const getConversationFocus: DatabaseTool = {
 				if (!channelId) return { success: false, error: "Channel not found" };
 				const result = await context.db.query(
 					`${FOCUS_SELECT}
-					 WHERE guild_id = $1 AND channel_id = $2 AND focus IS NOT NULL
+					 WHERE guild_id = $1 AND channel_id = $2 AND focus IS NOT NULL AND ${participantsNotOptedOutSql("participants")}
 					 ORDER BY (status = 'active') DESC, end_time DESC LIMIT 1`,
 					[context.guildId, channelId],
 				);

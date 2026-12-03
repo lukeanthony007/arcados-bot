@@ -12,7 +12,7 @@
  * not run it or pass it: it prints the four lines to type in a session started in the Home's folder, in the order the plan gives (opt-out first,
  * which this script sets; then the purge). Run by Luke only: a member asks Luke after `/privacy optout`.
  *
- * Exit status: 0 done (or counted), 2 wrong arguments, 3 the scan found the id somewhere the forget does not leave it, 4 done in Postgres but the Home's spool refused the rows.
+ * Exit status: 0 done (or counted), 2 wrong arguments or no such member, 3 the scan found the id somewhere the forget does not leave it, 4 done in Postgres but the Home's spool refused the rows.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,7 +21,7 @@ import { ANIMUS_SPOOL_SOURCE, buildMemberItem, buildMembershipItem, type MemberR
 import { readOnlyPostgres, readPostgresUrl } from "../features/animus/history-port";
 import { writeSpoolItems } from "../features/animus/spool";
 import {
-	homePurgeCommands, parseForgetArguments, planForgetSteps, readPublicSchema, runForgetSteps, scanForUserResidue, unexpectedResidue,
+	countMemberRows, homePurgeCommands, NO_SUCH_MEMBER, parseForgetArguments, planForgetSteps, readPublicSchema, runForgetSteps, scanForUserResidue, unexpectedResidue,
 	type ForgetSql, type ForgetStepResult, type ResidueRow,
 } from "../features/privacy/forget-member";
 
@@ -74,6 +74,10 @@ const SWITCH_MISSING = "members.opted_out does not exist yet: start the bot with
 
 if (!confirm) {
 	await readOnlyPostgres(url, async tx => {
+		if ((await countMemberRows(tx, userId)) === 0) {
+			console.error(NO_SUCH_MEMBER);
+			process.exit(2);
+		}
 		const schema = await readPublicSchema(tx);
 		if (schema.get("members")?.has("opted_out") !== true) console.log(`Note: ${SWITCH_MISSING}`);
 		printSteps("Dry run: what --confirm would do (counts only; nothing is changed)", await runForgetSteps(tx, planForgetSteps(schema), userId, false));
@@ -91,6 +95,10 @@ let spooled = 0;
 let spoolFailure: string | undefined;
 try {
 	await sql.begin(async (tx: Bun.SQL) => {
+		if ((await countMemberRows(tx, userId)) === 0) {
+			console.error(NO_SUCH_MEMBER);
+			process.exit(2);
+		}
 		const schema = await readPublicSchema(tx);
 		if (schema.get("members")?.has("opted_out") !== true) {
 			console.error(SWITCH_MISSING);

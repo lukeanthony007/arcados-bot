@@ -437,6 +437,7 @@ export const getHolisticUserContextTool: DatabaseTool = {
            AND cs.start_time >= $3
            AND cs.status = 'finalized'
            AND cs.message_count >= 3
+           AND ${participantsNotOptedOutSql("cs.participants")}
          ORDER BY cs.start_time DESC
          LIMIT 10`,
         [context.guildId, userId, since]

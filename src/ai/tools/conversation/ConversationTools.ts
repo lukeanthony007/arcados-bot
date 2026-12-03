@@ -319,6 +319,7 @@ export const getRecentConversationsTool: DatabaseTool = {
          FROM conversation_segments cs
          LEFT JOIN channels c ON c.id = cs.channel_id AND c.guild_id = cs.guild_id
          WHERE cs.guild_id = $1 AND $2 = ANY(cs.participants) AND cs.status = 'finalized'
+           AND ${participantsNotOptedOutSql("cs.participants")}
          ORDER BY cs.end_time DESC
          LIMIT $3`,
         [context.guildId, userId, limit || 10]

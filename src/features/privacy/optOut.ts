@@ -42,3 +42,56 @@ export function parametersNameOptedOutMember(parameters: unknown, optedOut: Read
 
 /** What a tool says in place of anything about a member who opted out. */
 export const OPTED_OUT_TOOL_REPLY = "That member opted out of the bot's memory, so nothing about them or their messages is read. Say so in one line and do not look further.";
+
+/** The transcription entries (voice) that are not from a member who opted out; an entry with no speaker is kept. */
+export function withoutOptedOutEntries<T extends { userId?: string | undefined }>(entries: readonly T[], optedOut: ReadonlySet<string>): T[] {
+	return entries.filter(entry => !(entry.userId && optedOut.has(entry.userId)));
+}
+
+/** Whether a speaker may be listened to: false when they opted out, and false when the list cannot be read (fail closed). */
+export async function speakerMayBeHeard(db: { optedOutUserIds(): Promise<ReadonlySet<string>> } | undefined, userId: string): Promise<boolean> {
+	if (!db) return true;
+	try {
+		return !(await db.optedOutUserIds()).has(userId);
+	} catch {
+		return false;
+	}
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The shortest name that is looked for in text: a shorter one would match ordinary words. */
+export const OPTED_OUT_NAME_MIN_LENGTH = 3;
+
+/** The names of a member that are looked for in text (lower-cased, long enough, once each). */
+export function namesToLookFor(names: readonly (string | null | undefined)[]): string[] {
+	return [...new Set(names.map(name => (name ?? "").trim().toLowerCase()).filter(name => name.length >= OPTED_OUT_NAME_MIN_LENGTH))];
+}
+
+/** A case-insensitive regular expression source for whole-word matches of these names, or undefined when there are none. */
+export function namePatternSource(names: readonly string[]): string | undefined {
+	return names.length === 0 ? undefined : `(^|[^[:alnum:]])(${names.map(escapeRegExp).join("|")})($|[^[:alnum:]])`;
+}
+
+/**
+ * Whether a text (a stored dossier or summary) names a member who opted out: by their id anywhere, or by one of their names as a whole word.
+ * `identities` holds their ids and the lower-cased names `namesToLookFor` gives.
+ */
+export function textNamesOptedOut(text: string, identities: ReadonlySet<string>): boolean {
+	if (identities.size === 0) return false;
+	const lower = text.toLowerCase();
+	for (const token of identities) {
+		if (/^\d{15,}$/.test(token)) {
+			if (text.includes(token)) return true;
+			continue;
+		}
+		const at = lower.indexOf(token);
+		if (at < 0) continue;
+		for (let from = at; from >= 0; from = lower.indexOf(token, from + 1)) {
+			const before = lower[from - 1];
+			const after = lower[from + token.length];
+			if (!(before && /[\p{L}\p{N}]/u.test(before)) && !(after && /[\p{L}\p{N}]/u.test(after))) return true;
+		}
+	}
+	return false;
+}

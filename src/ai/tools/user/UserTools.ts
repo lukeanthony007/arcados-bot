@@ -6,7 +6,7 @@ import {
   resolveUserId,
 } from "../registry/DatabaseTools";
 import type { MemberData } from "../../../database/PostgreSQLManager";
-import { participantsNotOptedOutSql } from "../../../features/privacy/optOut";
+import { participantsNotOptedOutSql, userNotOptedOutSql } from "../../../features/privacy/optOut";
 import {
   describeStrength,
   getConnections,
@@ -538,6 +538,7 @@ export const searchUsersTool: DatabaseTool = {
            ON up.user_id = m.user_id AND up.guild_id = m.guild_id
          WHERE m.guild_id = $1
            AND m.active = true
+           AND ${userNotOptedOutSql("m.user_id")}
            AND (
              LOWER(m.display_name) LIKE $2
              OR LOWER(m.username) LIKE $2

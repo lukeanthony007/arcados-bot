@@ -36,3 +36,42 @@ describe("the SQL conditions", () => {
 		expect(participantsNotOptedOutSql("cs.participants")).toContain("optout.user_id = ANY(cs.participants)");
 	});
 });
+
+import { namePatternSource, namesToLookFor, speakerMayBeHeard, textNamesOptedOut, withoutOptedOutEntries } from "./optOut";
+
+describe("textNamesOptedOut", () => {
+	const identities = new Set([OUT, ...namesToLookFor(["Ada", "Al", "Ada Lovelace"])]);
+
+	test("finds the id anywhere and a current name as a whole word, in any case", () => {
+		expect(textNamesOptedOut(`close to <@${OUT}>`, identities)).toBe(true);
+		expect(textNamesOptedOut("They often argue with ada about trains.", identities)).toBe(true);
+		expect(textNamesOptedOut("Ada's voice is dry.", identities)).toBe(true);
+	});
+
+	test("does not match inside another word, a too-short name, or another id", () => {
+		expect(textNamesOptedOut("Adaptive and cadaver", identities)).toBe(false);
+		expect(textNamesOptedOut("Al went home", identities)).toBe(false);
+		expect(textNamesOptedOut(`about <@${OTHER}>`, identities)).toBe(false);
+		expect(textNamesOptedOut("anything", new Set())).toBe(false);
+	});
+
+	test("names that would match ordinary words are kept to three letters or more, once each", () => {
+		expect(namesToLookFor([" Ada ", "ADA", "Bo", null, undefined])).toEqual(["ada"]);
+		expect(namePatternSource([])).toBeUndefined();
+		expect(namePatternSource(["a.b"])).toContain("a\\.b");
+	});
+});
+
+describe("voice entries", () => {
+	test("drops the entries of an opted-out speaker and keeps the rest, including those with no speaker", () => {
+		const entries = [{ text: "a", userId: OUT }, { text: "b", userId: OTHER }, { text: "c" }];
+		expect(withoutOptedOutEntries(entries, optedOut).map(entry => entry.text)).toEqual(["b", "c"]);
+	});
+
+	test("a speaker may be heard unless they opted out, and not when the list cannot be read", async () => {
+		const db = (ids: string[] | "fails") => ({ optedOutUserIds: async () => { if (ids === "fails") throw new Error("down"); return new Set(ids); } });
+		expect(await speakerMayBeHeard(db([OUT]), OUT)).toBe(false);
+		expect(await speakerMayBeHeard(db([OUT]), OTHER)).toBe(true);
+		expect(await speakerMayBeHeard(db("fails"), OTHER)).toBe(false);
+	});
+});

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-	homePurgeCommands, parseForgetArguments, planForgetSteps, unexpectedResidue, type SchemaColumns,
+	countMemberRows, homePurgeCommands, parseForgetArguments, planForgetSteps, unexpectedResidue, type SchemaColumns,
 } from "./forget-member";
 
 const table = (...columns: string[]) => new Map(columns.map(column => [column, column.endsWith("s") || column === "participants" ? "_text" : "varchar"]));
@@ -101,5 +101,32 @@ describe("the command line", () => {
 			"/animus purge forget-member show",
 			"/animus purge forget-member confirm",
 		]);
+	});
+});
+
+describe("an id is matched whole", () => {
+	test("a 15-digit prefix of a real id and ids of the wrong length are refused as arguments", () => {
+		expect(typeof parseForgetArguments(["800000000000000", "--home", "/h"])).toBe("string");
+		expect(typeof parseForgetArguments(["8000000000000000", "--home", "/h"])).toBe("string");
+		expect(typeof parseForgetArguments(["800000000000000000001", "--home", "/h"])).toBe("string");
+		expect(typeof parseForgetArguments(["80000000000000001", "--home", "/h"])).toBe("object");
+		expect(typeof parseForgetArguments(["8000000000000000001", "--home", "/h", "--confirm"])).toBe("object");
+	});
+
+	test("no statement finds or replaces the id by plain substring: each is a whole-word match or inside a <@id> mention", () => {
+		for (const step of planForgetSteps(FULL)) {
+			for (const sql of [step.count, step.apply]) expect(sql).not.toContain("position(");
+		}
+		const rewrite = planForgetSteps(FULL).find(step => step.what.startsWith("rewrite other members' messages"))!;
+		expect(rewrite.apply).toContain("regexp_replace(");
+		expect(rewrite.apply).toContain("'\\m' || $1::text || '\\M'");
+		expect(rewrite.apply).toContain("'<@' || $1::text || '>'");
+		expect(rewrite.count).toContain("~ ('\\m'");
+	});
+
+	test("a member the bot holds no row for is counted as none, so the script stops", async () => {
+		const tx = { unsafe: async () => [{ n: 0 }] };
+		expect(await countMemberRows(tx, "80000000000000001")).toBe(0);
+		expect(await countMemberRows({ unsafe: async () => [{ n: 2 }] }, "80000000000000001")).toBe(2);
 	});
 });

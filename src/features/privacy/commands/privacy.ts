@@ -29,7 +29,14 @@ export const privacyCommand: Command = {
 			return;
 		}
 		const choice = interaction.options.getSubcommand() as PrivacyChoice;
-		const outcome = await privacy.apply(interaction.user.id, choice);
+		const member = interaction.guildId
+			? {
+					guildId: interaction.guildId,
+					username: interaction.user.username,
+					displayName: interaction.user.displayName ?? interaction.user.username,
+				}
+			: undefined;
+		const outcome = await privacy.apply(interaction.user.id, choice, member);
 		await interaction.reply({ content: privacyReply(choice, outcome), flags: MessageFlags.Ephemeral });
 	},
 };

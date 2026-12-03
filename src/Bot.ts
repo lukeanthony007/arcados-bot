@@ -22,6 +22,7 @@ import { SyncCoordinator } from "./features/discord-sync/SyncCoordinator";
 import { StateSyncService } from "./features/discord-sync/StateSyncService";
 import { DeletedMessageLogger } from "./utils/DeletedMessageLogger";
 import { UserPersonaService } from "./features/user-personas/UserPersonaService";
+import { dropUserFromSessions } from "./handlers/chat/ChatSessionManager";
 import { createMemberPrivacy } from "./features/privacy/memberPrivacy";
 import { RoleService } from "./features/roles/RoleService";
 
@@ -229,7 +230,7 @@ export class Bot {
     Object.assign(this.client, { userPersonas: new UserPersonaService(this.db) });
 
     // Members' own opt-out (/privacy optout|optin); the command reaches it through the client
-    Object.assign(this.client, { memberPrivacy: createMemberPrivacy(this.db) });
+    Object.assign(this.client, { memberPrivacy: createMemberPrivacy(this.db, dropUserFromSessions) });
 
     // Initialize voice assistant
     this.voiceAssistant = VoiceAssistantManager.getInstance();

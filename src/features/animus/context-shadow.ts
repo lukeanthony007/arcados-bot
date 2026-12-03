@@ -140,6 +140,18 @@ export function p95Of(values: readonly number[]): number {
 	return sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)]!;
 }
 
+/** A store another process holds for a moment: asked again once before it counts as a failure. */
+const isBusy = (error: unknown): boolean => /^SQLITE_BUSY/.test(String((error as { code?: unknown } | null)?.code ?? ""));
+
+function askOnce(port: ContextPort, subjects: readonly string[]): ContextAnswer {
+	try {
+		return port.context({ subjects });
+	} catch (error) {
+		if (!isBusy(error)) throw error;
+		return port.context({ subjects });
+	}
+}
+
 /** Make a shadow reader over its edges (the mode, the Home, the port, the clock, the log); the bot uses `animusContextShadow`. */
 export function createContextShadow(overrides: Partial<ContextShadowDeps> = {}): ContextShadow {
 	const deps = { ...defaultDeps, ...overrides };
@@ -186,7 +198,7 @@ export function createContextShadow(overrides: Partial<ContextShadowDeps> = {}):
 				portHome = home;
 			}
 			const started = deps.now();
-			const answer = port.context({ subjects });
+			const answer = askOnce(port, subjects);
 			const ms = deps.now() - started;
 
 			turns += 1;

@@ -51,6 +51,8 @@ export const FORGET_NOT_HOLDING: Readonly<Record<string, string>> = {
 };
 
 const USER_PARAM = "$1::text";
+/** The id as a whole number in text: never the start or middle of a longer one. */
+const ID_WORD = `('\\m' || ${USER_PARAM} || '\\M')`;
 const asRows = (value: unknown): number => Number(value ?? 0);
 
 const hasColumns = (schema: SchemaColumns, table: string, ...columns: string[]): boolean => {
@@ -102,7 +104,7 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 		// Conversations they were not in can still name them: the attention map and the roles hold ids of whoever was mentioned or left unattended.
 		const naming = columnsPresent(schema, "conversation_segments", ["focus", "dynamics"]);
 		if (naming.length > 0) {
-			const holds = `position(${USER_PARAM} in ${naming.map(column => `COALESCE(${column}::text, '')`).join(" || ' ' || ")}) > 0 AND NOT (participants @> ARRAY[${USER_PARAM}])`;
+			const holds = `(${naming.map(column => `COALESCE(${column}::text, '')`).join(" || ' ' || ")}) ~ ${ID_WORD} AND NOT (participants @> ARRAY[${USER_PARAM}])`;
 			add({
 				table: "conversation_segments",
 				what: `blank the ${naming.join(" and ")} of other conversations that name them (recomputed by the next pass over the conversation)`,
@@ -127,16 +129,16 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 		add({
 			table: "messages",
 			what: "rewrite other members' messages that name them (the id removed; the embedding made from the old text cleared)",
-			count: rowsWhere("messages", `author_id <> ${USER_PARAM} AND position(${USER_PARAM} in content) > 0`),
-			apply: `UPDATE messages SET content = replace(replace(replace(content, '<@!' || ${USER_PARAM} || '>', '${FORGOTTEN_MENTION}'), '<@' || ${USER_PARAM} || '>', '${FORGOTTEN_MENTION}'), ${USER_PARAM}, 'forgotten')${clearEmbedding}
-				WHERE author_id <> ${USER_PARAM} AND position(${USER_PARAM} in content) > 0`,
+			count: rowsWhere("messages", `author_id <> ${USER_PARAM} AND content ~ ${ID_WORD}`),
+			apply: `UPDATE messages SET content = regexp_replace(replace(replace(content, '<@!' || ${USER_PARAM} || '>', '${FORGOTTEN_MENTION}'), '<@' || ${USER_PARAM} || '>', '${FORGOTTEN_MENTION}'), ${ID_WORD}, 'forgotten', 'g')${clearEmbedding}
+				WHERE author_id <> ${USER_PARAM} AND content ~ ${ID_WORD}`,
 		});
 		for (const column of columnsPresent(schema, "messages", ["embeds", "attachments"])) {
 			add({
 				table: "messages",
 				what: `empty the ${column} of other members' messages that hold their id`,
-				count: rowsWhere("messages", `author_id <> ${USER_PARAM} AND position(${USER_PARAM} in array_to_string(${column}, ' ')) > 0`),
-				apply: `UPDATE messages SET ${column} = '{}' WHERE author_id <> ${USER_PARAM} AND position(${USER_PARAM} in array_to_string(${column}, ' ')) > 0`,
+				count: rowsWhere("messages", `author_id <> ${USER_PARAM} AND array_to_string(${column}, ' ') ~ ${ID_WORD}`),
+				apply: `UPDATE messages SET ${column} = '{}' WHERE author_id <> ${USER_PARAM} AND array_to_string(${column}, ' ') ~ ${ID_WORD}`,
 			});
 		}
 		add({ table: "messages", what: "delete their messages (text, embeddings, embeds and attachments)", count: rowsWhere("messages", `author_id = ${USER_PARAM}`), apply: `DELETE FROM messages WHERE author_id = ${USER_PARAM}` });
@@ -146,7 +148,7 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 	if (hasColumns(schema, "user_profiles", "user_id", "dossier")) {
 		const reset = columnsPresent(schema, "user_profiles", ["dossier", "summary", "dossier_written_at"]).map(column => `${column} = NULL`);
 		for (const counter of columnsPresent(schema, "user_profiles", ["dossier_message_count", "dossier_conversation_count"])) reset.push(`${counter} = 0`);
-		const holds = `user_id <> ${USER_PARAM} AND position(${USER_PARAM} in dossier::text) > 0`;
+		const holds = `user_id <> ${USER_PARAM} AND dossier::text ~ ${ID_WORD}`;
 		add({ table: "user_profiles", what: "reset other members' dossiers that name them (the stale check writes them again, without them)", count: rowsWhere("user_profiles", holds), apply: `UPDATE user_profiles SET ${reset.join(", ")} WHERE ${holds}` });
 	}
 	if (hasColumns(schema, "user_profiles", "user_id")) {
@@ -198,7 +200,7 @@ export function planForgetSteps(schema: SchemaColumns): ForgetStep[] {
 
 	// Derived profile columns an older version of the bot wrote on `members`: another member's row that names them is emptied in that column.
 	for (const column of columnsPresent(schema, "members", ["relationship_network", "psych_profile", "behavior_patterns", "temporal_profile", "summary", "notes"])) {
-		const holds = `user_id <> ${USER_PARAM} AND position(${USER_PARAM} in ${column}::text) > 0`;
+		const holds = `user_id <> ${USER_PARAM} AND ${column}::text ~ ${ID_WORD}`;
 		add({ table: "members", what: `empty the ${column} of other members' rows that name them`, count: rowsWhere("members", holds), apply: `UPDATE members SET ${column} = NULL WHERE ${holds}` });
 	}
 
@@ -238,7 +240,7 @@ export async function scanForUserResidue(tx: ForgetSql, schema: SchemaColumns, u
 	for (const [table, columns] of schema) {
 		for (const [column, type] of columns) {
 			if (SCANNED_TYPES[type] !== true) continue;
-			const rows = asRows((await tx.unsafe(`SELECT COUNT(*)::int AS n FROM "${table}" WHERE position(${USER_PARAM} in "${column}"::text) > 0`, [userId]))[0]?.n);
+			const rows = asRows((await tx.unsafe(`SELECT COUNT(*)::int AS n FROM "${table}" WHERE "${column}"::text ~ ${ID_WORD}`, [userId]))[0]?.n);
 			if (rows > 0) found.push({ table, column, rows });
 		}
 	}
@@ -292,7 +294,15 @@ export function parseForgetArguments(argv: readonly string[]): ForgetArguments |
 		else if (userId === undefined) userId = one;
 		else return "Give one user id.";
 	}
-	if (userId === undefined || !/^\d{15,25}$/.test(userId)) return "Give the member's user id (digits).";
+	if (userId === undefined || !/^\d{17,20}$/.test(userId)) return "Give the member's user id: 17 to 20 digits.";
 	if (home === undefined || home.startsWith("--") || home === "") return "Give the Home folder with --home <dir>: the script has no default.";
 	return { userId, home, confirm };
 }
+
+/** How many `members` rows the bot holds for the user; the script stops when it is none, since a mistyped id would otherwise "forget" nobody. */
+export async function countMemberRows(tx: ForgetSql, userId: string): Promise<number> {
+	return asRows((await tx.unsafe("SELECT COUNT(*)::int AS n FROM members WHERE user_id = $1::text", [userId]))[0]?.n);
+}
+
+/** What the script says and exits with when the bot holds no member row for the id. */
+export const NO_SUCH_MEMBER = "The bot holds no member row for that id, so there is nothing to forget. Check the id (17 to 20 digits). Nothing was changed.";

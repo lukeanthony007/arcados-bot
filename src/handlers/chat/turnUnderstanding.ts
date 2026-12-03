@@ -21,7 +21,7 @@ import { getPairExchangeNotes } from "../../features/social-intelligence/facts/e
 import { getPairDossier } from "../../features/social-intelligence/understanding/pairDossier";
 import type { MemberDossier } from "../../features/social-intelligence/understanding/types";
 import type { PostgreSQLManager } from "../../database/PostgreSQLManager";
-import { participantsNotOptedOutSql, userNotOptedOutSql } from "../../features/privacy/optOut";
+import { participantsNotOptedOutSql, textNamesOptedOut, userNotOptedOutSql } from "../../features/privacy/optOut";
 import { SLUR_PATTERN } from "../../features/user-personas/personaPrompt";
 
 const MAX_OTHERS = 2;
@@ -219,7 +219,10 @@ async function loadDossiers(
 	);
 	const map = new Map<string, MemberDossier>();
 	if (result.success && result.data) {
+		// A dossier written before someone opted out can still name them: it is not read until it is written again.
+		const identities = await db.optedOutIdentities();
 		for (const row of result.data as Array<{ user_id: string; dossier: MemberDossier }>) {
+			if (textNamesOptedOut(JSON.stringify(row.dossier), identities)) continue;
 			map.set(row.user_id, row.dossier);
 		}
 	}

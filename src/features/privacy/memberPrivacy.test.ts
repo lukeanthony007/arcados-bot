@@ -3,8 +3,10 @@ import { createMemberPrivacy, privacyReply } from "./memberPrivacy";
 
 const dbThatChanges = (rows: number | "fails") => ({
 	calls: [] as Array<[string, boolean]>,
-	async setMemberOptedOut(userId: string, optedOut: boolean) {
+	created: [] as unknown[],
+	async setMemberOptedOut(userId: string, optedOut: boolean, create?: unknown) {
 		this.calls.push([userId, optedOut]);
+		this.created.push(create);
 		return rows === "fails" ? { success: false as const, error: "down" } : { success: true as const, data: { rows } };
 	},
 });
@@ -40,5 +42,23 @@ describe("privacyReply", () => {
 		expect(privacyReply("optout", "failed")).not.toContain("You opted out");
 		expect(privacyReply("optout", "unknown member")).not.toContain("You opted out");
 		expect(privacyReply("optin", "set")).toContain("opted back in");
+	});
+});
+
+describe("opting out with no row, and live sessions", () => {
+	test("the member's guild details go to the writer so a row is made, and their live sessions are dropped only on opt-out", async () => {
+		const db = dbThatChanges(1);
+		const dropped: string[] = [];
+		const privacy = createMemberPrivacy(db, user => dropped.push(user));
+		const member = { guildId: "g1", username: "ann", displayName: "Ann" };
+		expect(await privacy.apply("u1", "optout", member)).toBe("set");
+		expect(await privacy.apply("u1", "optin", member)).toBe("set");
+		expect(db.created[0]).toEqual(member);
+		expect(dropped).toEqual(["u1"]);
+	});
+
+	test("the reply says what is true: sessions, derived profiles, rewriting, reactions and the old messages", () => {
+		const reply = privacyReply("optout", "set").toLowerCase();
+		for (const fact of ["live chat sessions", "pair profiles", "rewritten without you", "reactions", "stay in my database", "voice is not transcribed"]) expect(reply).toContain(fact);
 	});
 });

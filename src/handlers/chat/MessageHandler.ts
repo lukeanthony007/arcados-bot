@@ -373,7 +373,7 @@ export class MessageHandler {
     }
 
     // Get session history for context
-    const history = getSessionHistory(found.sessionId);
+    const history = getSessionHistory(found.sessionId, await this.db.optedOutUserIds());
 
     // Convert history format
     const historyFormatted: ChatMessage[] = history.map((msg) => ({
@@ -419,12 +419,12 @@ export class MessageHandler {
         )}), skipping response.`
       );
       // Still append user's turn to session for history
-      appendUserTurn(found.sessionId, `${this.speakerName(message)}: ${resolvedContent}`);
+      appendUserTurn(found.sessionId, `${this.speakerName(message)}: ${resolvedContent}`, message.author.id);
       return;
     }
 
     // Append user's turn to session (store resolved version)
-    appendUserTurn(found.sessionId, `${this.speakerName(message)}: ${resolvedContent}`);
+    appendUserTurn(found.sessionId, `${this.speakerName(message)}: ${resolvedContent}`, message.author.id);
 
     // Send response using chunking
     const { message: reply, sentText } = await this.sendChunked(

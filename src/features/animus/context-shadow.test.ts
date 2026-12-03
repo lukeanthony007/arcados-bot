@@ -162,3 +162,33 @@ describe("subjects and addresses", () => {
 		expect(p95Of([])).toBe(0);
 	});
 });
+
+describe("a store held for a moment", () => {
+	const busy = () => Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+	function reader(failFirst: number, error: () => Error) {
+		let calls = 0;
+		const lines: string[] = [];
+		const shadow = createContextShadow({
+			mode: () => "shadow", home: () => "/h", addressOf: () => ADDRESS, defer: work => work(), log: line => { lines.push(line); },
+			now: (() => { let t = 0; return () => (t += 1); })(), wallClock: () => 0, rssBytes: () => 1,
+			openPort: () => ({ context: () => { calls += 1; if (calls <= failFirst) throw error(); return { parts: [], cut: false }; } }),
+		});
+		shadow.observe({ speakerId: SPEAKER, content: "hi" });
+		return { calls: () => calls, lines, shadow };
+	}
+
+	test("one SQLITE_BUSY is asked again and is no failure", () => {
+		const one = reader(1, busy);
+		expect(one.calls()).toBe(2);
+		expect(one.shadow.stats()).toEqual({ turns: 1, failures: 0 });
+	});
+
+	test("two in a row count as a failure, and any other error is not retried", () => {
+		const two = reader(2, busy);
+		expect(two.calls()).toBe(2);
+		expect(two.shadow.stats().failures).toBe(1);
+		const other = reader(1, () => Object.assign(new Error("x"), { code: "DOMAIN_STORE_LOCKED" }));
+		expect(other.calls()).toBe(1);
+		expect(other.shadow.stats().failures).toBe(1);
+	});
+});
