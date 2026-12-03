@@ -8,3 +8,9 @@
 /work/
 /migration-backups/
 /damaged/
+# Animus's own store: kept out of git. Captures (raw/) and wiki pages (wiki/) are yours and stay visible to git.
+/domain.sqlite*
+/domain-log.sqlite*
+/bodies/
+/views/
+/inbox/
