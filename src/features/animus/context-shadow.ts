@@ -64,6 +64,20 @@ export interface ContextPort {
 	context(request: { readonly subjects: readonly string[]; readonly chars?: number }): ContextAnswer;
 }
 
+/** The reads of the engine's port the bot uses: `context` for a reply, `entity` to see whether a Home holds someone. */
+export interface AnimusReadPort extends ContextPort {
+	entity(id: string): unknown;
+}
+
+/**
+ * Opens the port of a Home. The bundle is loaded here, on first use, so a bot that is not shadowing never reads its 2 MB; it is pinned to the
+ * same commit as the spool (`ANIMUS_PORT_BUNDLE`).
+ */
+export function openAnimusPort(home: string): AnimusReadPort {
+	const { openPort } = require(`${ANIMUS_PORT_BUNDLE}/port.js`) as { openPort: (agencyDir: string) => AnimusReadPort };
+	return openPort(home);
+}
+
 export interface ContextShadowDeps {
 	readonly mode: () => ContextMode;
 	/** The Home's folder, or undefined when the port is off. */
@@ -95,11 +109,7 @@ export interface ContextShadow {
 const defaultDeps: ContextShadowDeps = {
 	mode: () => contextModeFrom(process.env.ARIYA_CONTEXT),
 	home: () => process.env.ARIYA_ANIMUS_HOME || undefined,
-	openPort: home => {
-		// Loaded on the first shadow turn, so a bot that is not shadowing never reads the 2 MB bundle. Pinned to the same commit as the spool.
-		const { openPort } = require(`${ANIMUS_PORT_BUNDLE}/port.js`) as { openPort: (agencyDir: string) => ContextPort };
-		return openPort(home);
-	},
+	openPort: home => openAnimusPort(home),
 	addressOf: home => animusAddressOf(home),
 	defer: work => { setTimeout(work, 0); },
 	now: () => performance.now(),
