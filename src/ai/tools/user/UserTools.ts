@@ -6,6 +6,7 @@ import {
   resolveUserId,
 } from "../registry/DatabaseTools";
 import type { MemberData } from "../../../database/PostgreSQLManager";
+import { participantsNotOptedOutSql, userNotOptedOutSql } from "../../../features/privacy/optOut";
 import {
   describeStrength,
   getConnections,
@@ -232,6 +233,7 @@ export const getUserInfoTool: DatabaseTool = {
          LEFT JOIN channels c ON cs.channel_id = c.id AND cs.guild_id = c.guild_id
          WHERE cs.guild_id = $1
            AND $2 = ANY(cs.participants)
+           AND ${participantsNotOptedOutSql("cs.participants")}
            AND cs.start_time >= $3
            AND cs.status = 'finalized'
            AND cs.message_count >= 2
@@ -536,6 +538,7 @@ export const searchUsersTool: DatabaseTool = {
            ON up.user_id = m.user_id AND up.guild_id = m.guild_id
          WHERE m.guild_id = $1
            AND m.active = true
+           AND ${userNotOptedOutSql("m.user_id")}
            AND (
              LOWER(m.display_name) LIKE $2
              OR LOWER(m.username) LIKE $2

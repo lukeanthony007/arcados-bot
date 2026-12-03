@@ -4,6 +4,10 @@ import {
   type DatabaseToolResult,
 } from "../registry/DatabaseTools";
 import { getConnections } from "../../../features/social-intelligence/facts/closeness";
+import {
+  authorNotOptedOutSql,
+  participantsNotOptedOutSql,
+} from "../../../features/privacy/optOut";
 
 /**
  * Fetch recent guild messages for context-rich AI responses
@@ -56,7 +60,7 @@ export const getRecentGuildMessagesTool: DatabaseTool = {
                     FROM messages m
                     LEFT JOIN channels c ON c.id = m.channel_id AND c.guild_id = m.guild_id
                     LEFT JOIN members mem ON mem.user_id = m.author_id AND mem.guild_id = m.guild_id
-                    WHERE m.guild_id = $1 AND m.active = true AND m.created_at >= $2`;
+                    WHERE m.guild_id = $1 AND m.active = true AND m.created_at >= $2 AND ${authorNotOptedOutSql("m")}`;
 
       const queryParams: any[] = [context.guildId, since];
 
@@ -184,7 +188,7 @@ export const getActiveConversationsTool: DatabaseTool = {
       let mode: "active" | "recent" = "active";
       const activeResult = await context.db.query(
         `${select}
-         WHERE cs.guild_id = $1 AND cs.status = 'active' ${channelFilter}
+         WHERE cs.guild_id = $1 AND cs.status = 'active' AND ${participantsNotOptedOutSql("cs.participants")} ${channelFilter}
          ORDER BY cs.end_time DESC
          LIMIT $2`,
         baseParams
@@ -198,7 +202,7 @@ export const getActiveConversationsTool: DatabaseTool = {
         const sinceIdx = recentParams.length;
         const recentResult = await context.db.query(
           `${select}
-           WHERE cs.guild_id = $1 AND cs.status = 'finalized' AND cs.end_time >= $${sinceIdx} ${channelFilter}
+           WHERE cs.guild_id = $1 AND cs.status = 'finalized' AND cs.end_time >= $${sinceIdx} AND ${participantsNotOptedOutSql("cs.participants")} ${channelFilter}
            ORDER BY cs.end_time DESC
            LIMIT $2`,
           recentParams
@@ -224,7 +228,7 @@ export const getActiveConversationsTool: DatabaseTool = {
           ? await context.db.query(
               `SELECT id, author_id, content, created_at
                FROM messages
-               WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true
+               WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true AND ${authorNotOptedOutSql()}
                ORDER BY created_at ASC`,
               [firstIds, context.guildId]
             )
@@ -433,6 +437,7 @@ export const getHolisticUserContextTool: DatabaseTool = {
            AND cs.start_time >= $3
            AND cs.status = 'finalized'
            AND cs.message_count >= 3
+           AND ${participantsNotOptedOutSql("cs.participants")}
          ORDER BY cs.start_time DESC
          LIMIT 10`,
         [context.guildId, userId, since]

@@ -210,15 +210,21 @@ export async function getConnections(
 	userId: string,
 	limit = 10,
 ): Promise<Connection[]> {
+	// Opted-out members are left out of everyone's connections.
+	const optedOut = await db.optedOutUserIds();
+	if (optedOut.has(userId)) return [];
 	const result = await db.query(
 		`WITH ${eventsCte(true)}, pairs AS (${PAIR_SELECT} GROUP BY o.user_id, mem.nick, mem.display_name, mem.global_name, mem.username, mem.active)
 		SELECT p.*, SUM(p.strength) OVER () AS total_strength
 		FROM pairs p ORDER BY p.strength DESC LIMIT $3`,
-		[guildId, userId, limit],
+		[guildId, userId, limit + optedOut.size],
 	);
 	const rows: Array<PairRow & { total_strength: string }> =
 		result.success && result.data ? result.data : [];
-	return rows.map((row) => toConnection(row, Number(row.total_strength)));
+	return rows
+		.filter((row) => !optedOut.has(row.user_id))
+		.slice(0, limit)
+		.map((row) => toConnection(row, Number(row.total_strength)));
 }
 
 /** Everything the facts say about one pair, from `userA`'s point of view; null if they never interacted */
@@ -228,6 +234,8 @@ export async function getPairFacts(
 	userA: string,
 	userB: string,
 ): Promise<PairFacts | null> {
+	const optedOut = await db.optedOutUserIds();
+	if (optedOut.has(userA) || optedOut.has(userB)) return null;
 	const result = await db.query(
 		`WITH ${eventsCte(true)}, pairs AS (${PAIR_SELECT} GROUP BY o.user_id, mem.nick, mem.display_name, mem.global_name, mem.username, mem.active)
 		SELECT p.*, SUM(p.strength) OVER () AS total_strength FROM pairs p`,
@@ -275,7 +283,8 @@ export async function getGuildGraph(
 		forward: string | null;
 		backward: string | null;
 	}> = result.success && result.data ? result.data : [];
-	return rows.map((row) => ({
+	const optedOut = await db.optedOutUserIds();
+	return rows.filter((row) => !optedOut.has(row.a) && !optedOut.has(row.b)).map((row) => ({
 		a: row.a,
 		b: row.b,
 		strength: Number(row.strength),

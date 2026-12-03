@@ -3,6 +3,7 @@ import {
   type ToolContext,
   type DatabaseToolResult,
 } from "../registry/DatabaseTools";
+import { authorNotOptedOutSql } from "../../../features/privacy/optOut";
 
 /**
  * Get messages by a user
@@ -37,7 +38,7 @@ export const getUserMessagesTool: DatabaseTool = {
     try {
       let query = `SELECT id, channel_id, content, created_at, edited_at
                    FROM messages
-                   WHERE author_id = $1 AND guild_id = $2 AND active = true`;
+                   WHERE author_id = $1 AND guild_id = $2 AND active = true AND ${authorNotOptedOutSql()}`;
       const queryParams: any[] = [userId, context.guildId];
 
       if (channelId) {
@@ -144,6 +145,7 @@ export const searchMessagesTool: DatabaseTool = {
                          JOIN members mem ON m.author_id = mem.user_id AND m.guild_id = mem.guild_id
                          WHERE m.guild_id = $1
                            AND m.active = true
+                           AND ${authorNotOptedOutSql("m")}
                            AND LOWER(m.content) LIKE $2`;
 
       const queryParams: any[] = [
@@ -254,6 +256,7 @@ export const getMessageInteractionsTool: DatabaseTool = {
          JOIN members mem ON m.author_id = mem.user_id AND m.guild_id = mem.guild_id
          WHERE m.guild_id = $1
            AND m.active = true
+           AND ${authorNotOptedOutSql("m")}
            AND m.created_at >= $2
            AND m.content LIKE $3`,
         [context.guildId, since, `%<@${userId}>%`]
@@ -267,6 +270,7 @@ export const getMessageInteractionsTool: DatabaseTool = {
          JOIN members mem ON m.author_id = mem.user_id AND m.guild_id = mem.guild_id
          WHERE m.guild_id = $1
            AND m.active = true
+           AND ${authorNotOptedOutSql("m")}
            AND m.created_at >= $2
            AND p.author_id = $3
            AND m.author_id <> $3`,

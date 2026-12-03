@@ -5,6 +5,10 @@ import {
 import type { EpisodeFocus } from "../../../features/social-intelligence/conversations/attention";
 import { describeFocus } from "../../../features/social-intelligence/conversations/focusText";
 import type { DatabaseTool, ToolContext } from "../registry/DatabaseTools";
+import {
+	authorNotOptedOutSql,
+	participantsNotOptedOutSql,
+} from "../../../features/privacy/optOut";
 
 interface SegmentRow {
 	id: string;
@@ -77,7 +81,7 @@ async function getActiveSegments(
 		`SELECT id, channel_id, participants, message_ids, message_count, start_time, end_time,
             summary, topic_label, status
      FROM conversation_segments
-     WHERE guild_id = $1 AND channel_id = $2 AND status = 'active'
+     WHERE guild_id = $1 AND channel_id = $2 AND status = 'active' AND ${participantsNotOptedOutSql("participants")}
      ORDER BY end_time DESC`,
 		[context.guildId, channelId],
 	);
@@ -141,7 +145,7 @@ export const getLiveConversationContext: DatabaseTool = {
 					? await context.db.query(
 							`SELECT id, author_id, content, created_at, referenced_message_id
                FROM messages
-               WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true
+               WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true AND ${authorNotOptedOutSql()}
                ORDER BY created_at DESC
                LIMIT $3`,
 							[messageIds, context.guildId, messageLimit],
@@ -426,6 +430,7 @@ export const getRecentChannelTopics: DatabaseTool = {
          WHERE guild_id = $1
            AND channel_id = $2
            AND end_time >= $3
+           AND ${participantsNotOptedOutSql("participants")}
          ORDER BY end_time DESC
          LIMIT $4`,
 				[context.guildId, channelId, lookbackTime, limit],
@@ -553,11 +558,13 @@ export const getServerActivitySummary: DatabaseTool = {
             WHERE cs2.channel_id = cs.channel_id
               AND cs2.guild_id = $1
               AND cs2.end_time >= $2
+              AND ${participantsNotOptedOutSql("cs2.participants")}
           ) AS unique_participants
         FROM conversation_segments cs
         LEFT JOIN channels c ON c.id = cs.channel_id AND c.guild_id = cs.guild_id
         WHERE cs.guild_id = $1
           AND cs.end_time >= $2
+          AND ${participantsNotOptedOutSql("cs.participants")}
         GROUP BY cs.channel_id, c.name
         ORDER BY conversation_count DESC
         LIMIT $3`,
@@ -585,6 +592,7 @@ export const getServerActivitySummary: DatabaseTool = {
             WHERE guild_id = $1
               AND channel_id = $2
               AND end_time >= $3
+              AND ${participantsNotOptedOutSql("participants")}
             ORDER BY end_time DESC
             LIMIT 3`,
 						[context.guildId, ch.channel_id, lookbackTime],
@@ -690,7 +698,7 @@ export const getConversationFocus: DatabaseTool = {
 			let row: FocusRow | undefined;
 			if (conversationId) {
 				const result = await context.db.query(
-					`${FOCUS_SELECT} WHERE guild_id = $1 AND id = $2`,
+					`${FOCUS_SELECT} WHERE guild_id = $1 AND id = $2 AND ${participantsNotOptedOutSql("participants")}`,
 					[context.guildId, conversationId],
 				);
 				row = result.success ? result.data?.[0] : undefined;
@@ -699,7 +707,7 @@ export const getConversationFocus: DatabaseTool = {
 				if (!channelId) return { success: false, error: "Channel not found" };
 				const result = await context.db.query(
 					`${FOCUS_SELECT}
-					 WHERE guild_id = $1 AND channel_id = $2 AND focus IS NOT NULL
+					 WHERE guild_id = $1 AND channel_id = $2 AND focus IS NOT NULL AND ${participantsNotOptedOutSql("participants")}
 					 ORDER BY (status = 'active') DESC, end_time DESC LIMIT 1`,
 					[context.guildId, channelId],
 				);

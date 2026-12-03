@@ -3,6 +3,7 @@ import {
 	getPairFacts,
 } from "../../../features/social-intelligence/facts/closeness";
 import type { DatabaseTool, ToolContext } from "../registry/DatabaseTools.js";
+import { authorNotOptedOutSql } from "../../../features/privacy/optOut";
 
 const NEGATIVE_KEYWORDS = [
 	"hate",
@@ -78,6 +79,7 @@ export const detectDramaEvents: DatabaseTool = {
          JOIN members ma ON ma.guild_id = m.guild_id AND ma.user_id = m.author_id AND ma.bot = false
          JOIN members mb ON mb.guild_id = m.guild_id AND mb.user_id = p.author_id AND mb.bot = false
          WHERE m.guild_id = $1 AND m.active = true AND m.created_at >= $2
+           AND ${authorNotOptedOutSql("m")} AND ${authorNotOptedOutSql("p")}
            AND m.author_id <> p.author_id
          GROUP BY 1, 2
          HAVING COUNT(*) >= $3
@@ -124,6 +126,7 @@ export const detectDramaEvents: DatabaseTool = {
                FROM messages m
                JOIN messages p ON p.id = m.referenced_message_id
                WHERE m.guild_id = $1 AND m.active = true AND m.created_at >= $2
+                 AND ${authorNotOptedOutSql("m")} AND ${authorNotOptedOutSql("p")}
                  AND ((m.author_id = $3 AND p.author_id = $4)
                    OR (m.author_id = $4 AND p.author_id = $3))
                ORDER BY m.created_at DESC

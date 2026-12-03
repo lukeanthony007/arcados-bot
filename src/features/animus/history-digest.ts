@@ -17,7 +17,7 @@ interface DigestField { readonly name: string; readonly how: DigestHow }
 
 const field = (name: string, how: DigestHow = "plain"): DigestField => ({ name, how });
 
-/** The fields of each kind that its digest line holds after the key, in order. `opted_out` is the bot's own switch, not yet a column of `members`. */
+/** The fields of each kind that its digest line holds after the key, in order. `opted_out` is the bot's own switch (`members.opted_out`): "true" or nothing. */
 export const DIGEST_FIELDS: Readonly<Record<AnimusKindName, readonly DigestField[]>> = {
 	guild: [field("name", "md5"), field("member_count"), field("active")],
 	channel: [field("guild"), field("name", "md5"), field("type"), field("parent"), field("nsfw"), field("active")],
@@ -114,7 +114,9 @@ interface KindSql {
 }
 
 const MEMBER_COLUMNS = "guild_id, user_id, username, display_name, global_name, nick, bot, joined_at, active, roles";
-const MEMBERS_DISTINCT = "(SELECT DISTINCT ON (user_id) * FROM members ORDER BY user_id, updated_at DESC NULLS LAST, guild_id DESC) AS member";
+// A user is opted out when any row of theirs says so: the window reads every row of the user before the freshest is picked.
+const MEMBER_COLUMNS_OPTED_OUT = `${MEMBER_COLUMNS}, user_opted_out AS opted_out`;
+const MEMBERS_DISTINCT = "(SELECT DISTINCT ON (user_id) *, COALESCE(bool_or(opted_out) OVER (PARTITION BY user_id), false) AS user_opted_out FROM members ORDER BY user_id, updated_at DESC NULLS LAST, guild_id DESC) AS member";
 
 const KIND_SQL: Readonly<Record<AnimusKindName, KindSql>> = {
 	guild: {
@@ -126,8 +128,8 @@ const KIND_SQL: Readonly<Record<AnimusKindName, KindSql>> = {
 		values: [plainOf("guild_id"), md5Of("name"), plainOf("type"), plainOf("parent_id"), flagOf("nsfw"), flagOf("active")],
 	},
 	member: {
-		from: MEMBERS_DISTINCT, key: "user_id", columns: MEMBER_COLUMNS, order: "user_id",
-		values: [md5Of("username"), md5Of("display_name"), md5Of("global_name"), md5Of("nick"), flagOf("bot"), "''"],
+		from: MEMBERS_DISTINCT, key: "user_id", columns: MEMBER_COLUMNS_OPTED_OUT, order: "user_id",
+		values: [md5Of("username"), md5Of("display_name"), md5Of("global_name"), md5Of("nick"), flagOf("bot"), "CASE WHEN user_opted_out THEN 'true' ELSE '' END"],
 	},
 	membership: {
 		from: "members", key: "guild_id || ':' || user_id", columns: MEMBER_COLUMNS, order: "guild_id, user_id",

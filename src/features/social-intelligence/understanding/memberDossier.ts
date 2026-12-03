@@ -13,6 +13,11 @@ import {
 	describeStrength,
 	getConnections,
 } from "../facts/closeness";
+import {
+	authorNotOptedOutSql,
+	participantsNotOptedOutSql,
+	userNotOptedOutSql,
+} from "../../privacy/optOut";
 import { describeMemberFacts, getMemberFacts } from "../facts/memberFacts";
 import {
 	BIG_FIVE_TRAITS,
@@ -182,13 +187,13 @@ async function getSummaries(
 		db.query(
 			`SELECT cs.summary, cs.start_time, c.name AS channel
 			FROM conversation_segments cs LEFT JOIN channels c ON c.id = cs.channel_id
-			WHERE cs.guild_id = $1 AND $2 = ANY(cs.participants) AND cs.summary IS NOT NULL
+			WHERE cs.guild_id = $1 AND $2 = ANY(cs.participants) AND cs.summary IS NOT NULL AND ${participantsNotOptedOutSql("cs.participants")}
 			ORDER BY cs.start_time DESC LIMIT $3`,
 			[guildId, userId, SUMMARY_LIMIT],
 		),
 		db.query(
 			`SELECT COUNT(*) AS n FROM conversation_segments
-			WHERE guild_id = $1 AND $2 = ANY(participants) AND summary IS NOT NULL`,
+			WHERE guild_id = $1 AND $2 = ANY(participants) AND summary IS NOT NULL AND ${participantsNotOptedOutSql("participants")}`,
 			[guildId, userId],
 		),
 	]);
@@ -220,7 +225,7 @@ async function getGroupEvidence(
 				COUNT(*) FILTER (WHERE dynamics->'roles'->'responders' @> to_jsonb($2::text))::int AS responder,
 				COUNT(*) FILTER (WHERE dynamics->'roles'->'ignored' @> to_jsonb($2::text))::int AS ignored
 			FROM conversation_segments
-			WHERE guild_id = $1 AND dynamics IS NOT NULL AND $2 = ANY(participants)`,
+			WHERE guild_id = $1 AND dynamics IS NOT NULL AND $2 = ANY(participants) AND ${participantsNotOptedOutSql("participants")}`,
 			[guildId, userId],
 		),
 		db.query(
@@ -228,13 +233,14 @@ async function getGroupEvidence(
 			FROM conversation_exchanges x
 			JOIN conversation_segments s ON s.id = x.conversation_id
 			WHERE s.guild_id = $1 AND x.source = 'model' AND (x.from_user = $2 OR x.to_user = $2)
+				AND ${userNotOptedOutSql("x.from_user")} AND ${userNotOptedOutSql("x.to_user")}
 			GROUP BY x.from_user, x.to_user, x.tone`,
 			[guildId, userId],
 		),
 		db.query(
 			`SELECT start_time, dynamics->>'note' AS note
 			FROM conversation_segments
-			WHERE guild_id = $1 AND dynamics IS NOT NULL AND $2 = ANY(participants)
+			WHERE guild_id = $1 AND dynamics IS NOT NULL AND $2 = ANY(participants) AND ${participantsNotOptedOutSql("participants")}
 				AND COALESCE(dynamics->>'note', '') <> ''
 			ORDER BY start_time DESC LIMIT $3`,
 			[guildId, userId, GROUP_NOTE_LIMIT],
@@ -318,7 +324,7 @@ async function getMessageSample(
 	const columns = `m.id, m.content, m.created_at, c.name AS channel,
 		(SELECT COUNT(*) FROM messages r WHERE r.referenced_message_id = m.id AND r.guild_id = $1) AS replies`;
 	const base = `FROM messages m LEFT JOIN channels c ON c.id = m.channel_id
-		WHERE m.guild_id = $1 AND m.author_id = $2 AND m.active = true AND ${SUBSTANTIVE}`;
+		WHERE m.guild_id = $1 AND m.author_id = $2 AND m.active = true AND ${authorNotOptedOutSql("m")} AND ${SUBSTANTIVE}`;
 	const [recent, popular] = await Promise.all([
 		db.query(`SELECT ${columns} ${base} ORDER BY m.created_at DESC LIMIT $3`, [
 			guildId,
@@ -520,14 +526,17 @@ export async function writeMemberDossier(
 	userId: string,
 	options: { store?: boolean } = {},
 ): Promise<MemberDossier | null> {
+	if ((await db.optedOutUserIds()).has(userId)) return null;
 	const facts = await getMemberFacts(db, guildId, userId);
 	if (!facts || facts.activity.messages < MIN_MESSAGES) return null;
 
-	const [connections, summaries, names] = await Promise.all([
+	const optedOut = await db.optedOutUserIds();
+	const [allConnections, summaries, names] = await Promise.all([
 		getConnections(db, guildId, userId, CONNECTION_LIMIT),
 		getSummaries(db, guildId, userId),
 		getNameMap(db, guildId),
 	]);
+	const connections = allConnections.filter((connection) => !optedOut.has(connection.user_id));
 	const sample = await getMessageSample(db, guildId, userId, names);
 
 	const groups = await getGroupEvidence(db, guildId, userId, names);
@@ -620,6 +629,7 @@ const STALE_SELECT = `
 	LEFT JOIN conv ON conv.user_id = mem.user_id
 	LEFT JOIN user_profiles up ON up.guild_id = $1 AND up.user_id = mem.user_id
 	WHERE mem.guild_id = $1 AND mem.bot = false AND mem.active = true AND msg.n >= $2
+		AND ${userNotOptedOutSql("mem.user_id")}
 		AND (up.dossier IS NULL
 			OR msg.n - COALESCE(up.dossier_message_count, 0) >= $3
 			OR COALESCE(conv.n, 0) > COALESCE(up.dossier_conversation_count, 0))`;

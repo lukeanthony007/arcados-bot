@@ -14,6 +14,7 @@ import { buildPersonaContext } from "../../features/user-personas/personaContext
 import { buildPersonaPrompt } from "../../features/user-personas/personaPrompt";
 import { cleanChatReply } from "./cleanReply";
 import { buildTurnUnderstanding } from "./turnUnderstanding";
+import { animusContextShadow } from "../../features/animus/context-shadow";
 
 /** Max prior messages sent along with a reply */
 const MAX_HISTORY_MESSAGES = 10;
@@ -68,6 +69,12 @@ Do not invent facts the thread and the tools do not support. If you do not know,
 export async function generateChatResponse(
 	req: ChatResponseRequest,
 ): Promise<AIResponse> {
+	// ARIYA_CONTEXT=shadow: ask the Animus Home for this turn's context beside the real read, off this path; the answer is only measured.
+	animusContextShadow.observe({
+		speakerId: req.userId,
+		content: req.content,
+		replyToAuthorId: req.replyToAuthorId,
+	});
 	const history = req.history?.slice(-MAX_HISTORY_MESSAGES);
 	const hasHistory = !!history?.length;
 	const blocks: string[] = [];

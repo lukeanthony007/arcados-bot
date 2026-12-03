@@ -1,4 +1,5 @@
 import type { VoiceChannel, Snowflake, Client } from "discord.js";
+import { speakerMayBeHeard, withoutOptedOutEntries } from "../../features/privacy/optOut";
 import { VoiceConnectionManager } from "./tts/services/VoiceConnectionManager.js";
 import { AudioProcessor } from "./tts/services/AudioProcessor.js";
 import { WhisperTranscriber } from "./tts/services/WhisperTranscriber.js";
@@ -672,6 +673,9 @@ export class VoiceAssistantManager {
         );
       }
 
+      // A member who opted out is neither transcribed nor passed to the model.
+      if (!(await speakerMayBeHeard(this.db, userId))) return;
+
       // Check audio level before transcription to filter out silence/noise
       const audioRMS = this.calculateAudioRMS(chunk.data, chunk.channels);
 
@@ -948,9 +952,12 @@ export class VoiceAssistantManager {
     if (!completeAudioChunk) {
       // No audio buffered, check if we have any text in transcription buffer
       // But wait - we just cleared it above! Let's check transcriptions array instead
-      if (session.transcriptions.length > 0) {
-        const lastTranscription =
-          session.transcriptions[session.transcriptions.length - 1];
+      const heard = withoutOptedOutEntries(
+        session.transcriptions,
+        this.db ? await this.db.optedOutUserIds().catch(() => new Set(session.transcriptions.map((t) => t.userId ?? ""))) : new Set<string>()
+      );
+      if (heard.length > 0) {
+        const lastTranscription = heard[heard.length - 1];
         // Process the last transcription if it exists
         if (lastTranscription) {
           await this.processTranscriptionBuffer(

@@ -5,6 +5,8 @@ type ChatRole = "system" | "user" | "assistant";
 interface ChatTurn {
 	role: ChatRole;
 	content: string;
+	/** The member the turn is from, or the one an assistant turn answered; absent on the system turn. */
+	userId?: string;
 }
 
 interface ChatSession {
@@ -55,8 +57,8 @@ export function startSession(params: {
 	if (params.persona && params.persona.trim().length > 0) {
 		history.push({ role: "system", content: params.persona.trim() });
 	}
-	history.push({ role: "user", content: params.initialUserMessage });
-	history.push({ role: "assistant", content: params.initialAssistantMessage });
+	history.push({ role: "user", content: params.initialUserMessage, userId: params.userId });
+	history.push({ role: "assistant", content: params.initialAssistantMessage, userId: params.userId });
 
 	const session: ChatSession = {
 		userId: params.userId,
@@ -84,10 +86,10 @@ export function getSessionByRepliedMessageId(messageId: string): {
 	return { sessionId, session };
 }
 
-export function appendUserTurn(sessionId: string, content: string): void {
+export function appendUserTurn(sessionId: string, content: string, userId: string): void {
 	const session = sessions.get(sessionId);
 	if (!session) return;
-	session.history.push({ role: "user", content });
+	session.history.push({ role: "user", content, userId });
 	session.lastActiveAt = getNow();
 }
 
@@ -98,7 +100,8 @@ export function appendAssistantTurnAndTrackMessage(
 ): void {
 	const session = sessions.get(sessionId);
 	if (!session) return;
-	session.history.push({ role: "assistant", content });
+	const answered = [...session.history].reverse().find((turn) => turn.role === "user")?.userId;
+	session.history.push({ role: "assistant", content, ...(answered ? { userId: answered } : {}) });
 	session.lastBotMessageId = botMessage.id;
 	session.lastActiveAt = getNow();
 	messageIdToSessionId.set(botMessage.id, sessionId);
@@ -123,14 +126,22 @@ export function formatHistoryForPrompt(sessionId: string): string {
 	return parts.join("\n");
 }
 
+/** Takes every turn of a user, and the replies to them, out of the live sessions (they opted out). */
+export function dropUserFromSessions(userId: string): void {
+	for (const session of sessions.values()) {
+		session.history = session.history.filter((turn) => turn.userId !== userId);
+	}
+}
+
 export function getSessionHistory(
-	sessionId: string
+	sessionId: string,
+	optedOut: ReadonlySet<string> = new Set()
 ): Array<{ role: string; content: string }> {
 	const session = sessions.get(sessionId);
 	if (!session) return [];
-	// Return recent history (excluding system messages for tool calling)
+	// Return recent history (excluding system messages for tool calling, and turns of members who opted out)
 	return session.history
-		.filter((t) => t.role !== "system")
+		.filter((t) => t.role !== "system" && !(t.userId && optedOut.has(t.userId)))
 		.slice(-10)
 		.map((t) => ({
 			role: t.role === "user" ? "user" : "assistant",

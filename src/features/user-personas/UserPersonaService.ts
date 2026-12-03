@@ -20,6 +20,10 @@ import type {
 	UserProfileData,
 } from "../../database/PostgreSQLManager";
 import {
+	authorNotOptedOutSql,
+	participantsNotOptedOutSql,
+} from "../privacy/optOut";
+import {
 	type Connection,
 	getConnections,
 } from "../social-intelligence/facts/closeness";
@@ -102,6 +106,15 @@ export class UserPersonaService {
 		guildId: string,
 		userId: string,
 	): Promise<DatabaseResult<UserPersonaData | undefined>> {
+		return this.getPersonaUnlessOptedOut(guildId, userId);
+	}
+
+	/** A stored persona is not used for a member who opted out. */
+	private async getPersonaUnlessOptedOut(
+		guildId: string,
+		userId: string,
+	): Promise<DatabaseResult<UserPersonaData | undefined>> {
+		if ((await this.db.optedOutUserIds()).has(userId)) return { success: true, data: undefined };
 		return this.db.getUserPersona(guildId, userId);
 	}
 
@@ -151,6 +164,12 @@ export class UserPersonaService {
 			}
 			if (member.bot) {
 				return { success: false, error: "Bots can't have personas." };
+			}
+			if ((await this.db.optedOutUserIds()).has(userId)) {
+				return {
+					success: false,
+					error: "That member opted out, so no persona is built from their messages.",
+				};
 			}
 			const name =
 				member.nick ||
@@ -301,7 +320,7 @@ export class UserPersonaService {
 	): Promise<string[]> {
 		const result = await this.db.query(
 			`SELECT content, created_at FROM messages
-			WHERE guild_id = $1 AND author_id = $2 AND active = true AND length(trim(content)) > 0
+			WHERE guild_id = $1 AND author_id = $2 AND active = true AND ${authorNotOptedOutSql()} AND length(trim(content)) > 0
 			ORDER BY created_at DESC LIMIT $3`,
 			[guildId, userId, MESSAGE_FETCH_LIMIT],
 		);
@@ -336,7 +355,7 @@ export class UserPersonaService {
 	): Promise<ConversationRow[]> {
 		const result = await this.db.query(
 			`SELECT summary, topic_label, participants, start_time FROM conversation_segments
-			WHERE guild_id = $1 AND $2 = ANY(participants) AND status = 'finalized'
+			WHERE guild_id = $1 AND $2 = ANY(participants) AND status = 'finalized' AND ${participantsNotOptedOutSql("participants")}
 			AND (summary IS NOT NULL OR topic_label IS NOT NULL)
 			ORDER BY start_time DESC LIMIT $3`,
 			[guildId, userId, CONVERSATION_LIMIT],

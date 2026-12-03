@@ -2,6 +2,8 @@ import { Pool, PoolClient, QueryResult } from "pg";
 import pgvector from "pgvector/pg";
 import { config } from "../config/index.js";
 import type { MemberDossier } from "../features/social-intelligence/understanding/types";
+import { createOptedOutCache } from "../features/privacy/optedOutCache";
+import { namePatternSource, namesToLookFor } from "../features/privacy/optOut";
 import { shadowWriteChannel, shadowWriteGuild, shadowWriteMembers, shadowWriteMessages } from "../features/animus/hooks";
 
 // Export pgvector for use in other modules
@@ -75,6 +77,8 @@ export interface MemberData {
 
   // Metadata
   active: boolean;
+  /** The member ran /privacy optout: the bot reads none of their words (features/privacy). */
+  opted_out?: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -352,6 +356,12 @@ export class PostgreSQLManager {
 					updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
 					UNIQUE(guild_id, user_id)
 				)
+			`);
+
+      // The member's own switch (/privacy optout|optin): kept on every row of the user; readers skip an opted-out member
+      await client.query(`
+				ALTER TABLE members ADD COLUMN IF NOT EXISTS opted_out BOOLEAN NOT NULL DEFAULT false;
+				CREATE INDEX IF NOT EXISTS idx_members_opted_out ON members(user_id) WHERE opted_out;
 			`);
 
       // User profiles: aliases plus the member dossier (understanding/memberDossier.ts)
@@ -1110,8 +1120,14 @@ export class PostgreSQLManager {
         );
       }
 
-      shadowWriteMembers([result.rows[0]]);
-      return { success: true, data: result.rows[0] };
+      // A user's opt-out holds in every guild: a row made for a guild they were not in before carries it, and the Animus member item built from it says so.
+      let memberRow = result.rows[0];
+      if (memberRow && !memberRow.opted_out && (await this.optedOutUserIds()).has(memberRow.user_id)) {
+        const inherited = await client.query("UPDATE members SET opted_out = true WHERE id = $1 RETURNING *", [memberRow.id]);
+        memberRow = inherited.rows[0] ?? memberRow;
+      }
+      shadowWriteMembers([memberRow]);
+      return { success: true, data: memberRow };
     } catch (error) {
       console.error("🔸 Failed to upsert member:", error);
       return {
@@ -1182,6 +1198,14 @@ export class PostgreSQLManager {
   ): Promise<DatabaseResult<MessageData>> {
     if (!this.isConnected()) {
       return { success: false, error: "Database not connected" };
+    }
+
+    // A member who opted out is not remembered: their messages are not stored, whatever the path that brings them in.
+    try {
+      if ((await this.optedOutUserIds()).has(messageData.author_id)) return { success: true };
+    } catch {
+      // Cannot tell whether the author opted out: store nothing rather than store a message that may not be kept.
+      return { success: false, error: "Opt-out list unavailable" };
     }
 
     const client = await this.pool!.connect();
@@ -1402,6 +1426,107 @@ export class PostgreSQLManager {
       client.release();
     }
   }
+
+  /**
+   * The users who opted out (see `createOptedOutCache`): cached for 30 s, and it throws when it cannot be read and nothing is cached,
+   * so a reader or writer refuses rather than treat everyone as opted in.
+   */
+  optedOutUserIds(): Promise<ReadonlySet<string>> {
+    return this.optedOutCache.ids();
+  }
+
+  /** The ids of members who opted out and their current names (lower-cased), for spotting stored text that names them. */
+  optedOutIdentities(): Promise<ReadonlySet<string>> {
+    return this.optedOutIdentityCache.ids();
+  }
+
+  private readonly optedOutIdentityCache = createOptedOutCache(async () => {
+    if (!this.isConnected()) throw new Error("Database not connected");
+    const result = await this.pool!.query(
+      "SELECT user_id, username, display_name, global_name, nick FROM members WHERE opted_out = true"
+    );
+    const found = new Set<string>();
+    for (const row of result.rows) {
+      found.add(row.user_id);
+      for (const name of namesToLookFor([row.username, row.display_name, row.global_name, row.nick])) found.add(name);
+    }
+    return found;
+  }, 30_000);
+
+  private readonly optedOutCache = createOptedOutCache(async () => {
+    if (!this.isConnected()) throw new Error("Database not connected");
+    const result = await this.pool!.query("SELECT DISTINCT user_id FROM members WHERE opted_out = true");
+    return new Set<string>(result.rows.map((row: { user_id: string }) => row.user_id));
+  }, 30_000);
+
+  /**
+   * Text already written that names a member who just opted out: their pair dossiers go, other members' dossiers that name them (by id or by
+   * a current name) are reset so the stale check writes them again from filtered evidence, and each of their guilds' server summary is marked
+   * for regeneration. Until rewritten, readers skip a dossier or summary that still names them.
+   */
+  private async withdrawDerivedText(client: PoolClient, userId: string, memberRows: Array<Record<string, string | null>>): Promise<void> {
+    const names = namesToLookFor(memberRows.flatMap((row) => [row.username, row.display_name, row.global_name, row.nick]));
+    const pattern = namePatternSource(names) ?? "(?!)";
+    await client.query("DELETE FROM pair_dossiers WHERE user_a = $1 OR user_b = $1", [userId]);
+    await client.query(
+      `UPDATE user_profiles SET dossier = NULL, summary = NULL, dossier_written_at = NULL, dossier_message_count = 0, dossier_conversation_count = 0
+       WHERE user_id <> $1 AND (position($1 in COALESCE(dossier::text, '') || ' ' || COALESCE(summary, '')) > 0
+         OR (COALESCE(dossier::text, '') || ' ' || COALESCE(summary, '')) ~* $2)`,
+      [userId, pattern]
+    );
+    await client.query(
+      "UPDATE guilds SET dossier_written_at = NULL WHERE id IN (SELECT guild_id FROM members WHERE user_id = $1)",
+      [userId]
+    );
+  }
+
+  /**
+   * Set or clear a user's opt-out on every member row of theirs, and send each changed row to the Animus spool (the row carries `opted_out`,
+   * so the Home's `out` field drops or restores their words). Opting out also stops a persona of theirs from speaking. The count of rows
+   * changed is returned; zero means the bot holds no member row for the user.
+   */
+  async setMemberOptedOut(
+    userId: string,
+    optedOut: boolean,
+    create?: { guildId: string; username: string; displayName: string }
+  ): Promise<DatabaseResult<{ rows: number }>> {
+    if (!this.isConnected()) {
+      return { success: false, error: "Database not connected" };
+    }
+    const client = await this.pool!.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query(
+        "UPDATE members SET opted_out = $2, updated_at = NOW() WHERE user_id = $1 RETURNING *",
+        [userId, optedOut]
+      );
+      // No row yet for a member opting out: make one for the guild they are in, so the choice holds before they ever write.
+      if (updated.rows.length === 0 && optedOut && create) {
+        const made = await client.query(
+          `INSERT INTO members (id, guild_id, user_id, username, display_name, discriminator, bot, opted_out)
+           VALUES ($1, $2, $3, $4, $5, '0', false, true) ON CONFLICT (guild_id, user_id) DO UPDATE SET opted_out = true RETURNING *`,
+          [`${create.guildId}-${userId}`, create.guildId, userId, create.username, create.displayName]
+        );
+        updated.rows.push(...made.rows);
+      }
+      if (optedOut) {
+        await client.query("DELETE FROM guild_active_personas WHERE user_id = $1", [userId]);
+        await this.withdrawDerivedText(client, userId, updated.rows);
+      }
+      await client.query("COMMIT");
+      this.optedOutCache.invalidate();
+      this.optedOutIdentityCache.invalidate();
+      shadowWriteMembers(updated.rows);
+      return { success: true, data: { rows: updated.rows.length } };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      console.error("🔸 Failed to set member opt-out:", error);
+      return { success: false, error: error instanceof Error ? error.message : "Unknown error" };
+    } finally {
+      client.release();
+    }
+  }
+
 
   // User profile operations
   async getUserProfile(

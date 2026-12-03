@@ -5,6 +5,10 @@ import {
   resolveUserId,
 } from "../registry/DatabaseTools";
 import { pgvector } from "../../../database/PostgreSQLManager.js";
+import {
+  authorNotOptedOutSql,
+  participantsNotOptedOutSql,
+} from "../../../features/privacy/optOut";
 import { EmbeddingService } from "../../../features/social-intelligence/semantic-analysis/EmbeddingService.js";
 
 interface SegmentRow {
@@ -201,7 +205,7 @@ export const getConversationDetailsTool: DatabaseTool = {
                 cs.message_ids
          FROM conversation_segments cs
          LEFT JOIN channels c ON c.id = cs.channel_id AND c.guild_id = cs.guild_id
-         WHERE cs.guild_id = $1 AND cs.id = $2`,
+         WHERE cs.guild_id = $1 AND cs.id = $2 AND ${participantsNotOptedOutSql("cs.participants")}`,
         [context.guildId, conversationId]
       );
       const seg: (SegmentRow & { message_ids: string[] | null }) | undefined =
@@ -221,7 +225,7 @@ export const getConversationDetailsTool: DatabaseTool = {
         const msgResult = await context.db.query(
           `SELECT id, author_id, content, created_at
            FROM messages
-           WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true
+           WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true AND ${authorNotOptedOutSql()}
            ORDER BY created_at ASC`,
           [messageIds, context.guildId]
         );
@@ -315,6 +319,7 @@ export const getRecentConversationsTool: DatabaseTool = {
          FROM conversation_segments cs
          LEFT JOIN channels c ON c.id = cs.channel_id AND c.guild_id = cs.guild_id
          WHERE cs.guild_id = $1 AND $2 = ANY(cs.participants) AND cs.status = 'finalized'
+           AND ${participantsNotOptedOutSql("cs.participants")}
          ORDER BY cs.end_time DESC
          LIMIT $3`,
         [context.guildId, userId, limit || 10]
@@ -591,7 +596,7 @@ export const searchConversationsSemanticTool: DatabaseTool = {
       }
 
       // Build SQL query with programmatic filters
-      let whereConditions = ["cs.guild_id = $1", "cs.status = 'finalized'"];
+      let whereConditions = ["cs.guild_id = $1", "cs.status = 'finalized'", participantsNotOptedOutSql("cs.participants")];
       const queryParams: any[] = [context.guildId];
       let paramIndex = 2;
 
@@ -815,6 +820,7 @@ export const getRecentConversationMessagesTool: DatabaseTool = {
           AND end_time >= $2
           AND message_count >= $3
           AND status = 'finalized'
+          AND ${participantsNotOptedOutSql("participants")}
           AND message_ids IS NOT NULL
           AND array_length(message_ids, 1) > 0
         ORDER BY ${orderByClause}
@@ -917,7 +923,7 @@ export const getRecentConversationMessagesTool: DatabaseTool = {
           const messagesResult = await context.db.query(
             `SELECT id, author_id, content, created_at
              FROM messages
-             WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true
+             WHERE id = ANY($1::text[]) AND guild_id = $2 AND active = true AND ${authorNotOptedOutSql()}
              ORDER BY created_at ASC`,
             [messageIds, context.guildId]
           );

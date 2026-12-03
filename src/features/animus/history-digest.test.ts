@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildMessageItem, buildMembershipItem } from "./items";
-import { digestLine, digestOfRows, digestRowOfLine, diffDigestRows, homeDigestValues } from "./history-digest";
+import { digestLine, digestOfRows, digestRowOfLine, diffDigestRows, digestSql, historyRowsSql, homeDigestValues } from "./history-digest";
 
 describe("the Home's side of the digest line", () => {
 	test("a message as the adapter stores it: ids as text, the time as whole milliseconds, the text as its md5", () => {
@@ -53,5 +53,19 @@ describe("the difference between the two sides", () => {
 		expect(difference.extra).toBe(1);
 		expect(difference.fields).toEqual({ content: 2, created_at: 1 });
 		expect([...difference.toRespool].sort()).toEqual(["11", "12", "13"]);
+	});
+});
+
+describe("opt-out in the history load", () => {
+	test("a member's row is read with opted_out, true when any row of the user says so, so a backfill cannot opt them back in", () => {
+		expect(historyRowsSql("member")).toContain("user_opted_out AS opted_out");
+		expect(historyRowsSql("member")).toContain("bool_or(opted_out) OVER (PARTITION BY user_id)");
+		expect(digestSql("member")).toContain("CASE WHEN user_opted_out THEN 'true' ELSE '' END");
+	});
+
+	test("the Home's digest value for the field is 'true' only for an opted-out member", () => {
+		const stored = { username: "ann", display_name: "Ann", bot: "false" };
+		expect(homeDigestValues("member", { ...stored, opted_out: "true" }).at(-1)).toBe("true");
+		expect(homeDigestValues("member", { ...stored, opted_out: null }).at(-1)).toBe("");
 	});
 });

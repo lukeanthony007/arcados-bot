@@ -1,4 +1,5 @@
 import type { DatabaseTool, ToolContext } from "../registry/DatabaseTools.js";
+import { participantsNotOptedOutSql } from "../../../features/privacy/optOut";
 
 /**
  * Enhanced storyline aggregation with thematic clustering
@@ -55,6 +56,7 @@ export const getStorylineAggregation: DatabaseTool = {
           AND end_time >= $2
           AND message_count >= $3
           AND status = 'finalized'
+          AND ${participantsNotOptedOutSql("participants")}
         ORDER BY start_time ASC`,
 				[context.guildId, lookbackTime, minConversationSize]
 			);

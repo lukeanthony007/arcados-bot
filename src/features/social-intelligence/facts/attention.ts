@@ -676,6 +676,8 @@ export async function getAttentionProfile(
 	userId: string,
 	options: WindowOptions = {},
 ): Promise<AttentionProfile | null> {
+	const optedOut = await db.optedOutUserIds();
+	if (optedOut.has(userId)) return null;
 	const { since, until: now } = windowOf(options);
 	const [members, rows, episodes, valenceRows] = await Promise.all([
 		loadMembers(db, guildId),
@@ -766,8 +768,9 @@ export async function getAttentionProfile(
 		share: round(f.share, 2),
 		returned: round(f.returned),
 	});
-	const outFlows = rankFlows(out, inn);
-	const inFlows = rankFlows(inn, out);
+	// Opted-out members are not named in anyone's flows.
+	const outFlows = rankFlows(out, inn).filter((f) => !optedOut.has(f.id));
+	const inFlows = rankFlows(inn, out).filter((f) => !optedOut.has(f.id));
 	const warmth = { given: emptyValence(), received: emptyValence() };
 	for (const v of valenceRows) {
 		if (
@@ -822,6 +825,8 @@ export async function getAttentionEdge(
 	b: string,
 	options: WindowOptions = {},
 ): Promise<AttentionEdge | null> {
+	const optedOut = await db.optedOutUserIds();
+	if (optedOut.has(a) || optedOut.has(b)) return null;
 	const { since, until: now } = windowOf(options);
 	const [members, rows, exchanges] = await Promise.all([
 		loadMembers(db, guildId),

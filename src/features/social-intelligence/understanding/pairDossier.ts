@@ -21,6 +21,7 @@ import {
 	getPairExchangeNotes,
 	getPairToneTallies,
 } from "../facts/exchanges";
+import { userNotOptedOutSql } from "../../privacy/optOut";
 import type { PairDossier } from "./types";
 
 export const MIN_SHARED_CONVERSATIONS = 3;
@@ -224,6 +225,8 @@ export async function writePairDossier(
 ): Promise<PairDossier | null> {
 	const [a, b] = normalize(userA, userB);
 	if (a === b) return null;
+	const optedOut = await db.optedOutUserIds();
+	if (optedOut.has(a) || optedOut.has(b)) return null;
 
 	const facts = await getPairFacts(db, guildId, a, b);
 	if (!facts) return null;
@@ -400,7 +403,7 @@ export async function findStalePairs(
 	const [graph, memberResult] = await Promise.all([
 		getGuildGraph(db, guildId),
 		db.query(
-			"SELECT user_id FROM members WHERE guild_id = $1 AND active IS NOT FALSE AND bot IS NOT TRUE",
+			`SELECT m.user_id FROM members m WHERE m.guild_id = $1 AND m.active IS NOT FALSE AND m.bot IS NOT TRUE AND ${userNotOptedOutSql("m.user_id")}`,
 			[guildId],
 		),
 	]);
@@ -454,6 +457,8 @@ export async function getPairDossier(
 	b: string,
 ): Promise<{ dossier: PairDossier; summary: string } | null> {
 	const [userA, userB] = normalize(a, b);
+	const optedOut = await db.optedOutUserIds();
+	if (optedOut.has(userA) || optedOut.has(userB)) return null;
 	const result = await db.query(
 		`SELECT dossier, summary FROM pair_dossiers
 		WHERE guild_id = $1 AND user_a = $2 AND user_b = $3 AND dossier IS NOT NULL AND summary IS NOT NULL`,

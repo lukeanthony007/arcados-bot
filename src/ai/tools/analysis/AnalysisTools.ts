@@ -8,6 +8,7 @@ import {
 	getPairFacts,
 } from "../../../features/social-intelligence/facts/closeness";
 import { formatConnection } from "../registry/DatabaseTools";
+import { authorNotOptedOutSql } from "../../../features/privacy/optOut";
 
 function scoreNiceness(text: string): number {
   const content = (text || "").toLowerCase();
@@ -102,7 +103,7 @@ export const rankUsersByNicenessTool: DatabaseTool = {
                           mem.display_name, mem.username
                    FROM messages m
                    JOIN members mem ON mem.user_id = m.author_id AND mem.guild_id = m.guild_id
-                   WHERE m.guild_id = $1 AND m.active = true AND m.created_at >= $2`;
+                   WHERE m.guild_id = $1 AND m.active = true AND m.created_at >= $2 AND ${authorNotOptedOutSql("m")}`;
       const args: any[] = [context.guildId, since];
       if (params.channelId) {
         query += ` AND m.channel_id = $3`;

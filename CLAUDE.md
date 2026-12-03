@@ -29,6 +29,12 @@ The runtime is Bun (`bun.lock`). There is no build step; TypeScript runs directl
 - **Voice-state migration:** `npm run migrate:voice-state`
 - **AI smoke tests:** `npm run test:ai`, `test:conversation`, `test:discord-stream`
 
+### Animus Home and member privacy
+- **`ARIYA_ANIMUS_HOME`** (a Home folder; unset = off): every row the bot writes is also spooled to that Home (`src/features/animus/`). **`ARIYA_CONTEXT`** = `postgres` (default) | `shadow`: with `shadow` each reply turn also asks the Home's `port.context` off the reply path and logs only parts, characters, milliseconds and memory (never text or ids); the reply is unchanged. The port bundle is pinned in `src/features/animus/spool.ts` (`ANIMUS_PORT_BUNDLE`).
+- **History scripts** (Home folder as the only argument, no default): `src/scripts/animus-backfill.ts`, `animus-compare.ts` (run after the bot has started with `members.opted_out`), `animus-context-bench.ts` (shadow-read times, read-only).
+- **`/privacy optout|optin`** sets `members.opted_out` for the user on every guild row and spools the row, so the Home drops their words. The bot stores none of an opted-out member's new messages, and its readers skip them: dossiers (`understanding/`), personas, the turn understanding, the channel thread, conversation enrichment and the tools (`src/features/privacy/optOut.ts` holds the SQL conditions; `resolveUserId` and `adaptTool` refuse an opted-out member by id or name).
+- **`bun run src/scripts/forget-member.ts <user_id> --home <dir> [--confirm]`** (Luke only): dry run counts what it would remove from Postgres; `--confirm` removes it in one transaction, keeps one blanked `members` row per guild (opted out) and prints the four `/animus purge` lines to type in a session started in the Home (the engine asks a person to confirm). Needs `members.opted_out`, which the bot creates at start.
+
 ## Architecture Overview
 
 ### Core Components
