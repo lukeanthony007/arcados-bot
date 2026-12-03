@@ -2,6 +2,7 @@ import { Pool, PoolClient, QueryResult } from "pg";
 import pgvector from "pgvector/pg";
 import { config } from "../config/index.js";
 import type { MemberDossier } from "../features/social-intelligence/understanding/types";
+import { shadowWriteChannel, shadowWriteGuild, shadowWriteMembers, shadowWriteMessages } from "../features/animus/hooks";
 
 // Export pgvector for use in other modules
 export { pgvector };
@@ -863,6 +864,7 @@ export class PostgreSQLManager {
       ];
 
       const result = await client.query(query, values);
+      shadowWriteGuild(result.rows[0]);
       return { success: true, data: result.rows[0] };
     } catch (error) {
       console.error("🔸 Failed to upsert guild:", error);
@@ -916,6 +918,7 @@ export class PostgreSQLManager {
       ];
 
       const result = await client.query(query, values);
+      shadowWriteChannel(result.rows[0]);
       return { success: true, data: result.rows[0] };
     } catch (error) {
       console.error("🔸 Failed to upsert channel:", error);
@@ -1107,6 +1110,7 @@ export class PostgreSQLManager {
         );
       }
 
+      shadowWriteMembers([result.rows[0]]);
       return { success: true, data: result.rows[0] };
     } catch (error) {
       console.error("🔸 Failed to upsert member:", error);
@@ -1221,6 +1225,7 @@ export class PostgreSQLManager {
       ];
 
       const result = await client.query(query, values);
+      shadowWriteMessages([result.rows[0]]);
       return { success: true, data: result.rows[0] };
     } catch (error) {
       console.error("🔸 Failed to upsert message:", error);

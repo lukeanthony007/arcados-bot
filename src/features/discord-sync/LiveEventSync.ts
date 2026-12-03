@@ -8,6 +8,7 @@ import type {
 } from "discord.js";
 import { Message } from "discord.js";
 import type { SyncCoordinator } from "./SyncCoordinator";
+import { shadowWriteMembers, shadowWriteMessages } from "../animus/hooks";
 import { PostgreSQLManager } from "../../database/PostgreSQLManager";
 import { EmbeddingService } from "../social-intelligence/semantic-analysis/EmbeddingService";
 
@@ -256,9 +257,10 @@ export class LiveEventSync {
 	private async handleMessageDelete(message: Message): Promise<void> {
 		if (!message.guildId || message.author.bot) return;
 
-		await this.db.query("UPDATE messages SET active = false WHERE id = $1", [
+		const deleted = await this.db.query("UPDATE messages SET active = false WHERE id = $1 RETURNING *", [
 			message.id,
 		]);
+		if (deleted.success) shadowWriteMessages(deleted.data);
 	}
 
 	/**
@@ -450,14 +452,16 @@ export class LiveEventSync {
 					(roleId) => roleId !== guildId // Exclude @everyone role
 				);
 
-				await this.db.query(
+				const departed = await this.db.query(
 					`UPDATE members 
 					 SET active = false, 
 					     roles = $3,
 					     updated_at = NOW()
-					 WHERE guild_id = $1 AND user_id = $2`,
+					 WHERE guild_id = $1 AND user_id = $2
+					 RETURNING *`,
 					[guildId, userId, currentRoles]
 				);
+				if (departed.success) shadowWriteMembers(departed.data);
 
 				if (this.verbose && currentRoles.length > 0) {
 					console.log(
