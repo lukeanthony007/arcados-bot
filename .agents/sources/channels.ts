@@ -1,5 +1,5 @@
 // ariya-bot's channels, fed only by the bot's own items (src/features/animus/items.ts): one JSON line an item, already in this kind's field names
-// and spelled as the kind types them. A field the item leaves out is removed from the entity, so the bot builds every item whole.
+// and spelled as the kind types them. A field an item has null for is removed from the entity, so the bot builds every item whole.
 export const source = {
 	kind: "channel",
 	parse(body) {
